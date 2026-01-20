@@ -5,12 +5,16 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 
 const STORAGE_KEY = "ecosort.settings.v1";
 
+type CameraSource = "webcam" | "esp32cam";
+
 type Settings = {
   detectionConfidence: number;
   alertThreshold: number;
   binFullThreshold: number;
   enableSoundEffects: boolean;
   enableLiveDetection: boolean;
+  cameraSource: CameraSource;
+  esp32CamUrl: string;
 };
 
 type SettingsStore = Settings & {
@@ -19,6 +23,8 @@ type SettingsStore = Settings & {
   setBinFullThreshold: (value: number) => void;
   setEnableSoundEffects: (value: boolean) => void;
   setEnableLiveDetection: (value: boolean) => void;
+  setCameraSource: (value: CameraSource) => void;
+  setEsp32CamUrl: (value: string) => void;
   resetSettings: () => void;
 };
 
@@ -28,6 +34,8 @@ const defaultSettings: Settings = {
   binFullThreshold: 90,
   enableSoundEffects: true,
   enableLiveDetection: true,
+  cameraSource: "webcam",
+  esp32CamUrl: "http://192.168.1.100:81/stream",
 };
 
 function safeParseSettings(raw: string | null): Settings {
@@ -40,6 +48,8 @@ function safeParseSettings(raw: string | null): Settings {
       binFullThreshold: typeof parsed.binFullThreshold === 'number' ? parsed.binFullThreshold : defaultSettings.binFullThreshold,
       enableSoundEffects: typeof parsed.enableSoundEffects === 'boolean' ? parsed.enableSoundEffects : defaultSettings.enableSoundEffects,
       enableLiveDetection: typeof parsed.enableLiveDetection === 'boolean' ? parsed.enableLiveDetection : defaultSettings.enableLiveDetection,
+      cameraSource: parsed.cameraSource === 'esp32cam' ? 'esp32cam' : defaultSettings.cameraSource,
+      esp32CamUrl: typeof parsed.esp32CamUrl === 'string' ? parsed.esp32CamUrl : defaultSettings.esp32CamUrl,
     };
   } catch {
     return defaultSettings;
@@ -99,6 +109,14 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     saveSettings({ ...settings, enableLiveDetection: value });
   }, [settings, saveSettings]);
 
+  const setCameraSource = useCallback((value: CameraSource) => {
+    saveSettings({ ...settings, cameraSource: value });
+  }, [settings, saveSettings]);
+
+  const setEsp32CamUrl = useCallback((value: string) => {
+    saveSettings({ ...settings, esp32CamUrl: value });
+  }, [settings, saveSettings]);
+
   const resetSettings = useCallback(() => {
     saveSettings(defaultSettings);
   }, [saveSettings]);
@@ -110,8 +128,10 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     setBinFullThreshold,
     setEnableSoundEffects,
     setEnableLiveDetection,
+    setCameraSource,
+    setEsp32CamUrl,
     resetSettings
-  }), [settings, setDetectionConfidence, setAlertThreshold, setBinFullThreshold, setEnableSoundEffects, setEnableLiveDetection, resetSettings]);
+  }), [settings, setDetectionConfidence, setAlertThreshold, setBinFullThreshold, setEnableSoundEffects, setEnableLiveDetection, setCameraSource, setEsp32CamUrl, resetSettings]);
 
   return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>;
 }

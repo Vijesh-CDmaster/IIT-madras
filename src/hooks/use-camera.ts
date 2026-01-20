@@ -3,15 +3,18 @@
 
 import { useState, useRef, useEffect, useCallback } from "react";
 import { useToast } from "@/hooks/use-toast";
+import { useSettingsStore } from "@/hooks/use-settings-store";
 
 export function useCamera() {
   const [isCameraOn, setIsCameraOn] = useState(false);
   const [hasCameraPermission, setHasCameraPermission] = useState<boolean | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const [facingMode, setFacingMode] = useState<"user" | "environment">("environment");
   const { toast } = useToast();
   const restartOnFacingModeChangeRef = useRef(false);
+  const { cameraSource, esp32CamUrl } = useSettingsStore();
 
   type ImageCaptureConstructor = new (track: MediaStreamTrack) => {
     grabFrame: () => Promise<ImageBitmap>;
@@ -41,12 +44,25 @@ export function useCamera() {
         videoRef.current.srcObject = null;
       } catch { /* ignore */ }
     }
+    if (imgRef.current) {
+      imgRef.current.src = "";
+    }
     setIsCameraOn(false);
   }, []);
 
   const startCamera = useCallback(async () => {
     if (isCameraOn || hasCameraPermission === false) return;
 
+    if (cameraSource === "esp32cam") {
+      // For ESP32-CAM, we just set the image source to the MJPEG stream
+      if (imgRef.current) {
+        imgRef.current.src = esp32CamUrl;
+      }
+      setIsCameraOn(true);
+      return;
+    }
+
+    // Webcam mode
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: facingMode }
@@ -63,7 +79,7 @@ export function useCamera() {
       setIsCameraOn(false);
       setHasCameraPermission(false);
     }
-  }, [facingMode, hasCameraPermission, isCameraOn, toast]);
+  }, [cameraSource, esp32CamUrl, facingMode, hasCameraPermission, isCameraOn, toast]);
 
   const toggleCamera = useCallback((forceState?: boolean) => {
     const turnOn = forceState ?? !isCameraOn;
@@ -122,7 +138,45 @@ export function useCamera() {
     return Boolean(video.videoWidth && video.videoHeight && video.readyState >= 3);
   };
 
+  const waitForImageReady = async (timeoutMs = 5000) => {
+    const img = imgRef.current;
+    if (!img) return false;
+    if (img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) return true;
+
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      if (img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) return true;
+      await new Promise(r => setTimeout(r, 50));
+    }
+    return Boolean(img.complete && img.naturalWidth > 0 && img.naturalHeight > 0);
+  };
+
   const captureFrame = useCallback(async () => {
+    // ESP32-CAM mode - capture from img element
+    if (cameraSource === "esp32cam" && imgRef.current) {
+      const img = imgRef.current;
+      const ready = await waitForImageReady();
+      if (!ready) {
+        toast({
+          variant: "destructive",
+          title: "ESP32-CAM not ready",
+          description: "Wait a moment for the stream to load, or check the ESP32-CAM URL.",
+        });
+        return null;
+      }
+      
+      const canvas = document.createElement("canvas");
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      const context = canvas.getContext("2d");
+      if (context) {
+        context.drawImage(img, 0, 0, img.naturalWidth, img.naturalHeight);
+        return canvas.toDataURL("image/jpeg");
+      }
+      return null;
+    }
+
+    // Webcam mode
     try {
       const stream = streamRef.current;
       const ImageCaptureCtor = (globalThis as unknown as { ImageCapture?: ImageCaptureConstructor }).ImageCapture;
@@ -167,7 +221,7 @@ export function useCamera() {
       }
     }
     return null;
-  }, [toast]);
+  }, [cameraSource, toast]);
 
 
   // Cleanup on unmount
@@ -181,6 +235,8 @@ export function useCamera() {
     isCameraOn,
     hasCameraPermission,
     videoRef,
+    imgRef,
+    cameraSource,
     startCamera,
     stopCamera,
     toggleCamera,

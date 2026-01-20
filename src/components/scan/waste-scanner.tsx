@@ -128,7 +128,7 @@ export function WasteScanner() {
   const { toast } = useToast();
   const [recentScans, setRecentScans] = useState<ScanResult[]>([]);
   const { addScan } = useScanStore();
-  const { detectionConfidence, enableSoundEffects, enableLiveDetection } = useSettingsStore();
+  const { detectionConfidence, enableSoundEffects, enableLiveDetection, cameraSource } = useSettingsStore();
   const [yoloStatus, setYoloStatus] = useState<YoloStatus>("checking");
   const [showMistakeWarning, setShowMistakeWarning] = useState(false);
   const insights = useBehavioralInsights();
@@ -137,6 +137,7 @@ export function WasteScanner() {
   
   const {
     videoRef,
+    imgRef,
     isCameraOn,
     hasCameraPermission,
     startCamera,
@@ -144,6 +145,7 @@ export function WasteScanner() {
     toggleCamera,
     captureFrame,
     flipCamera,
+    cameraSource: activeCameraSource,
   } = useCamera();
 
   const [liveDetections, setLiveDetections] = useState<Detection[]>([]);
@@ -576,7 +578,27 @@ export function WasteScanner() {
             </TabsContent>
             <TabsContent value="camera">
                <div className="mt-4 relative aspect-video w-full">
-                 <video ref={videoRef} className={cn("w-full h-full rounded-md object-cover", {"hidden": !isCameraOn})} autoPlay muted playsInline onLoadedMetadata={onVideoMetadataLoaded} />
+                 {/* Webcam video element */}
+                 <video 
+                   ref={videoRef} 
+                   className={cn("w-full h-full rounded-md object-cover", {"hidden": !isCameraOn || activeCameraSource === "esp32cam"})} 
+                   autoPlay 
+                   muted 
+                   playsInline 
+                   onLoadedMetadata={onVideoMetadataLoaded} 
+                 />
+                 {/* ESP32-CAM MJPEG stream image element */}
+                 {/* eslint-disable-next-line @next/next/no-img-element */}
+                 <img 
+                   ref={imgRef} 
+                   alt="ESP32-CAM Stream"
+                   className={cn("w-full h-full rounded-md object-cover", {"hidden": !isCameraOn || activeCameraSource !== "esp32cam"})}
+                   onLoad={() => {
+                     if (imgRef.current) {
+                       videoSizeRef.current = { width: imgRef.current.naturalWidth, height: imgRef.current.naturalHeight };
+                     }
+                   }}
+                 />
                  
                 {!isCameraOn && (
                   <div className="w-full h-full bg-muted rounded-md flex items-center justify-center">

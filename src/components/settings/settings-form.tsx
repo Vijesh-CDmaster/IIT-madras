@@ -31,6 +31,7 @@ import { useToast } from "@/hooks/use-toast";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { useTheme } from "@/hooks/use-theme";
 import { Switch } from "@/components/ui/switch";
+import { Input } from "@/components/ui/input";
 
 export function SettingsForm() {
   const {
@@ -44,6 +45,10 @@ export function SettingsForm() {
     setEnableSoundEffects,
     enableLiveDetection,
     setEnableLiveDetection,
+    cameraSource,
+    setCameraSource,
+    esp32CamUrl,
+    setEsp32CamUrl,
     resetSettings,
   } = useSettingsStore();
   const { theme, setTheme } = useTheme();
@@ -112,6 +117,60 @@ export function SettingsForm() {
                     suppressHydrationWarning
                 />
             </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Camera Source</CardTitle>
+          <CardDescription>
+            Choose between your device&apos;s webcam or an ESP32-CAM module for waste detection.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-6">
+          <div className="space-y-4">
+            <Label>Camera Input</Label>
+            <RadioGroup
+              value={cameraSource}
+              onValueChange={(value: "webcam" | "esp32cam") => setCameraSource(value)}
+              className="grid gap-4"
+            >
+              <Label className="flex items-center space-x-3 space-y-0 rounded-md border p-4 cursor-pointer [&:has([data-state=checked])]:border-primary">
+                <RadioGroupItem value="webcam" />
+                <div className="space-y-1">
+                  <p className="font-medium leading-none">Device Webcam</p>
+                  <p className="text-sm text-muted-foreground">
+                    Use your laptop or phone&apos;s built-in camera
+                  </p>
+                </div>
+              </Label>
+              <Label className="flex items-center space-x-3 space-y-0 rounded-md border p-4 cursor-pointer [&:has([data-state=checked])]:border-primary">
+                <RadioGroupItem value="esp32cam" />
+                <div className="space-y-1">
+                  <p className="font-medium leading-none">ESP32-CAM Module</p>
+                  <p className="text-sm text-muted-foreground">
+                    Connect to an ESP32-CAM MJPEG stream over WiFi
+                  </p>
+                </div>
+              </Label>
+            </RadioGroup>
+          </div>
+
+          {cameraSource === "esp32cam" && (
+            <div className="space-y-2">
+              <Label htmlFor="esp32-url">ESP32-CAM Stream URL</Label>
+              <Input
+                id="esp32-url"
+                type="url"
+                placeholder="http://192.168.1.100:81/stream"
+                value={esp32CamUrl}
+                onChange={(e) => setEsp32CamUrl(e.target.value)}
+              />
+              <p className="text-sm text-muted-foreground">
+                Enter the MJPEG stream URL from your ESP32-CAM. Typically this is <code className="bg-muted px-1 py-0.5 rounded">http://&lt;ESP32_IP&gt;:81/stream</code> for CameraWebServer example.
+              </p>
+            </div>
+          )}
         </CardContent>
       </Card>
 
