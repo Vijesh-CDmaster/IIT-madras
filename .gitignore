@@ -1,6 +1,6 @@
-# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
-
-# dependencies
+# ===============================
+# Frontend / Node / Next.js
+# ===============================
 /node_modules
 /.pnp
 .pnp.*
@@ -10,59 +10,59 @@
 !.yarn/releases
 !.yarn/versions
 
-# testing
 /coverage
-
-# next.js
 /.next/
 /out/
-
-# production
 /build
 
-# misc
-.DS_Store
-*.pem
-
-# debug
+# ===============================
+# Logs / Debug
+# ===============================
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
+.DS_Store
+*.pem
 
-# vercel
-.vercel
-
-# typescript
-*.tsbuildinfo
-next-env.d.ts
-
-.genkit/*
+# ===============================
+# Environment / Config
+# ===============================
 .env*
-
-# firebase
+.genkit/*
+.vercel
 firebase-debug.log
 firestore-debug.log
 
-# ======================
-# Python / AI / Backend
-# ======================
+# ===============================
+# Python / Flask
+# ===============================
 __pycache__/
-*.py[cod]
-*.so
+*.pyc
+*.pyo
+*.pyd
+*.log
+instance/
+.webassets-cache/
 
-# Virtual environments (VERY IMPORTANT)
+# Virtual Environments
 .venv/
 venv/
 env/
-yolo-service/.venv/
 
-# Python tools
-.pytest_cache/
-.mypy_cache/
-.ipynb_checkpoints/
-
-# Model files (optional – recommended)
+# ===============================
+# Machine Learning / YOLO
+# ===============================
 *.pt
 *.onnx
-*.engine
+*.weights
+*.h5
+*.ckpt
+runs/
+datasets/
+
+# ===============================
+# IDE
+# ===============================
+.vscode/
+.idea/
