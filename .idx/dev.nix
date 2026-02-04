@@ -3,60 +3,61 @@
 let
   pythonEnv = pkgs.python311.withPackages (ps: with ps; [
     pip
-    uv  icorn
+    uvicorn
     fastapi
     opencv-python
     ultralytics
   ]);
 in
-
 {
   channel = "stable-24.11";
 
-packages = [
-  pkgs.python311
-  pkgs.python311Packages.pip
-  pkgs.python311Packages.virtualenv
+  packages = [
+    # Python environment (FastAPI + YOLO)
+    pythonEnv
 
-  pkgs.xorg.libxcb
-  pkgs.xorg.libX11
-  pkgs.xorg.libXrandr
-  pkgs.xorg.libXcursor
-  pkgs.xorg.libXinerama
-  pkgs.xorg.libXi
+    # Node.js for web preview (Vite / Next.js / React)
+    pkgs.nodejs_20
 
-  pkgs.glib
-  pkgs.zlib
-  pkgs.openssl
-];
+    # System libraries required by OpenCV & GUI deps
+    pkgs.xorg.libxcb
+    pkgs.xorg.libX11
+    pkgs.xorg.libXrandr
+    pkgs.xorg.libXcursor
+    pkgs.xorg.libXinerama
+    pkgs.xorg.libXi
+
+    pkgs.glib
+    pkgs.zlib
+    pkgs.openssl
+  ];
 
   env = {};
 
+  # Firebase emulators
   services.firebase.emulators = {
     detect = false;
     projectId = "demo-app";
-    services = ["auth" "firestore"];
+    services = [ "auth" "firestore" ];
   };
 
   idx = {
-    extensions = [
-      # VS Code extensions if needed
-    ];
+    extensions = [];
 
     workspace = {
-      onCreate = {
-        default.openFiles = [
-          "src/app/page.tsx"
-        ];
-      };
+      onCreate.default.openFiles = [
+        "src/app/page.tsx"
+      ];
     };
 
     previews = {
       enable = true;
+
       previews = {
         web = {
-          command = ["npm" "run" "dev" "--" "--port" "$PORT" "--hostname" "0.0.0.0"];
+          id = "web";
           manager = "web";
+          command = "npm run dev -- --port $PORT --hostname 0.0.0.0";
         };
       };
     };
