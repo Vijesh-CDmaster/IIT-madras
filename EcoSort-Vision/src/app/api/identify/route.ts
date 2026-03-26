@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { identifyWasteFromImage } from "@/ai/flows/identify-waste-flow";
+import { validateWasteImageSafety } from "@/ai/flows/validate-waste-image-safety-flow";
 
 export async function POST(request: NextRequest) {
   try {
@@ -10,6 +11,18 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: "Missing or invalid 'image' parameter. Expected base64 image data." },
         { status: 400 }
+      );
+    }
+
+    const safetyResult = await validateWasteImageSafety(image);
+
+    if (!safetyResult.safeForWasteClassification || safetyResult.hasHuman) {
+      return NextResponse.json(
+        {
+          error: "Image blocked by safety check",
+          details: safetyResult.reason || "Only the waste object should be visible. Remove people from the frame and try again.",
+        },
+        { status: 422 }
       );
     }
 

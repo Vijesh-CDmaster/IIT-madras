@@ -223,7 +223,12 @@ export function WasteScanner() {
       const yoloRes = await fetch("/api/yolo/predict", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ image: imageUrl, conf: detectionConfidence, source: options.source }),
+        body: JSON.stringify({
+          image: imageUrl,
+          conf: detectionConfidence,
+          source: options.source,
+          skipSafetyCheck: options.isLiveScan === true,
+        }),
       });
 
       if (!yoloRes.ok) {
@@ -319,6 +324,7 @@ export function WasteScanner() {
             image: currentFrame,
             conf: detectionConfidence,
             source: "camera",
+            skipSafetyCheck: true,
             vote: true,
             streamId: scanStreamIdRef.current,
             voteWindow: FRAMES,
@@ -342,6 +348,7 @@ export function WasteScanner() {
           image: lastFrame,
           conf: detectionConfidence,
           source: "camera",
+          skipSafetyCheck: false,
           vote: true,
           streamId: scanStreamIdRef.current,
           voteWindow: FRAMES,
@@ -349,7 +356,16 @@ export function WasteScanner() {
         }),
       });
 
-      if (!yoloRes.ok) throw new Error("Final prediction failed");
+      if (!yoloRes.ok) {
+        const errorData = await yoloRes.json().catch(() => null);
+        throw new Error(
+          errorData?.details
+            ? String(errorData.details)
+            : errorData?.error
+              ? String(errorData.error)
+              : "Final prediction failed"
+        );
+      }
       const yoloData = await yoloRes.json();
       const stable = (yoloData?.stable ?? null) as YoloStableVote | null;
       const detections = yoloData?.detections || [];

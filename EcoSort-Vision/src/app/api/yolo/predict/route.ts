@@ -1,16 +1,42 @@
 import { NextResponse } from "next/server";
+import { validateWasteImageSafety } from "@/ai/flows/validate-waste-image-safety-flow";
 
 export const runtime = "nodejs";
 
 type PredictRequest = {
   image: string;
   conf?: number;
+  skipSafetyCheck?: boolean;
 };
 
 export async function POST(req: Request) {
   const body = (await req.json()) as PredictRequest;
   if (!body?.image || typeof body.image !== "string") {
     return NextResponse.json({ error: "Missing 'image'" }, { status: 400 });
+  }
+
+  if (!body.skipSafetyCheck) {
+    try {
+      const safetyResult = await validateWasteImageSafety(body.image);
+
+      if (!safetyResult.safeForWasteClassification || safetyResult.hasHuman) {
+        return NextResponse.json(
+          {
+            error: "Image blocked by safety check",
+            details: safetyResult.reason || "Only the waste object should be visible. Remove people from the frame and try again.",
+          },
+          { status: 422 }
+        );
+      }
+    } catch (error) {
+      return NextResponse.json(
+        {
+          error: error instanceof Error ? error.message : "Safety check failed",
+          details: "Gemini could not validate the image for human content.",
+        },
+        { status: 503 }
+      );
+    }
   }
 
   const serviceUrl = process.env.YOLO_SERVICE_URL ?? "http://127.0.0.1:8000";
