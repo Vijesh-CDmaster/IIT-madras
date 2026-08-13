@@ -1,11 +1,13 @@
 "use client";
 
-import React from "react";
+import React, { Suspense } from "react";
 import { MessagingView } from "@/components/messaging/messaging-view";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 
-export default function MessagesPage() {
+function MessagesContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const initialConversationId = searchParams.get("conversation") ?? undefined;
 
   const handleViewProduct = (productId: string) => {
     router.push(`/marketplace?product=${productId}`);
@@ -22,7 +24,15 @@ export default function MessagesPage() {
         </p>
       </div>
 
-      <MessagingView onViewProduct={handleViewProduct} />
+      <MessagingView onViewProduct={handleViewProduct} initialConversationId={initialConversationId} />
     </div>
+  );
+}
+
+export default function MessagesPage() {
+  return (
+    <Suspense fallback={null}>
+      <MessagesContent />
+    </Suspense>
   );
 }

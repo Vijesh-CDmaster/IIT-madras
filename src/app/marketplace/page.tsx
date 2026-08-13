@@ -23,9 +23,13 @@ import {
 import { Plus, ShoppingBag, Store, User, ShoppingCart, Heart } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
+import { useRouter } from "next/navigation";
+import { useMessagingStore } from "@/hooks/use-messaging-store";
 
 export default function MarketplacePage() {
+  const router = useRouter();
   const { filteredProducts, getProduct, setFilters, getCartItemCount, wishlist } = useMarketplaceStore();
+  const { getOrCreateConversation } = useMessagingStore();
   const { toast } = useToast();
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [showProductDetail, setShowProductDetail] = useState(false);
@@ -51,14 +55,18 @@ export default function MarketplacePage() {
   };
 
   const handleContactSeller = (product: Product) => {
-    if (product.sellerContact.includes("@")) {
-      window.open(`mailto:${product.sellerContact}?subject=Inquiry about: ${product.title}`);
-    } else {
-      window.open(`tel:${product.sellerContact}`);
-    }
+    const sellerId = `seller-${product.id}`;
+    const conversationId = getOrCreateConversation(
+      sellerId,
+      product.sellerName,
+      product.id,
+      product.title,
+      product.images[0]
+    );
+    router.push(`/messages?conversation=${conversationId}`);
     toast({
-      title: "Contacting Seller",
-      description: "Opening contact method...",
+      title: "Chat Started",
+      description: `Opening conversation with ${product.sellerName}`,
     });
   };
 

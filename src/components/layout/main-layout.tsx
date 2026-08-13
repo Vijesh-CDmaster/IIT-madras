@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { SidebarProvider, SidebarInset } from "@/components/ui/sidebar";
+import { SidebarProvider, SidebarInset, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/layout/app-sidebar";
 import { useAuth, MarketplaceUser, GovernmentUser } from "@/hooks/use-auth-store";
 import { useEffect } from "react";
@@ -54,7 +54,7 @@ export function MainLayout({ children }: MainLayoutProps) {
       // Seller-only paths
       const sellerOnlyPaths = [
         "/marketplace/my-listings",
-        "/marketplace/add-product",
+        "/marketplace/sales-orders",
       ];
 
       // Buyer-only paths (not accessible to pure sellers)
@@ -63,7 +63,6 @@ export function MainLayout({ children }: MainLayoutProps) {
         "/marketplace/wishlist",
       ];
 
-      const isGovernmentPath = pathname === "/" || governmentOnlyPaths.some(p => pathname.startsWith(p));
       const isAdminPath = adminOnlyPaths.some(p => pathname.startsWith(p));
       const isSellerPath = sellerOnlyPaths.some(p => pathname.startsWith(p));
       const isBuyerPath = buyerOnlyPaths.some(p => pathname.startsWith(p));
@@ -132,6 +131,10 @@ export function MainLayout({ children }: MainLayoutProps) {
       <div className="flex min-h-screen">
         <AppSidebar />
         <SidebarInset className="flex-1">
+          <header className="flex h-14 shrink-0 items-center gap-2 border-b px-4 md:hidden">
+            <SidebarTrigger className="-ml-1" />
+            <span className="text-sm font-semibold font-headline">EcoSort Vision</span>
+          </header>
           <main className="p-4 md:p-6 lg:p-8">{children}</main>
         </SidebarInset>
       </div>

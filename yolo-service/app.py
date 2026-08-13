@@ -80,7 +80,14 @@ if not _model_path:
     # default: yolo-service/models/yolo_model.pt (relative to this file)
     _model_path = os.path.join(os.path.dirname(__file__), "models", "yolo_model.pt")
 
-_default_conf = float(os.getenv("YOLO_CONF", "0.60"))
+# Fallback to pretrained YOLOv8 model if custom model doesn't exist
+# YOLOv8x (extra-large) - highest accuracy model, detects 80 COCO classes
+# Model sizes: yolov8n < yolov8s < yolov8m < yolov8l < yolov8x (accuracy increases)
+_use_pretrained = not os.path.exists(_model_path)
+if _use_pretrained:
+    _model_path = "yolov8x.pt"  # Extra-large model - highest accuracy, auto-downloads
+
+_default_conf = float(os.getenv("YOLO_CONF", "0.25"))  # Lower default for better detection
 
 _vote_window = int(os.getenv("YOLO_VOTE_WINDOW", "10"))
 _vote_min = int(os.getenv("YOLO_VOTE_MIN", "6"))
@@ -145,12 +152,20 @@ def get_stable_prediction(key: str, new_label: str | None, *, window: int, min_v
 
 try:
     yolo = YOLO(_model_path)
-except Exception as e:
-    # Keep app booting, but fail predict with a clear message
-    yolo = None  # type: ignore[assignment]
-    _load_error = str(e)
-else:
     _load_error = None
+except Exception as e:
+    # If custom model failed, try pretrained YOLOv8
+    if not _use_pretrained:
+        try:
+            _model_path = "yolov8n.pt"
+            yolo = YOLO(_model_path)
+            _load_error = None
+        except Exception as e2:
+            yolo = None  # type: ignore[assignment]
+            _load_error = f"Custom model failed: {str(e)}. Pretrained also failed: {str(e2)}"
+    else:
+        yolo = None  # type: ignore[assignment]
+        _load_error = str(e)
 
 
 @app.get("/")

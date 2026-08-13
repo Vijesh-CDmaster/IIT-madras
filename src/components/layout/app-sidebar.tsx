@@ -4,18 +4,18 @@
 import {
   Sidebar,
   SidebarHeader,
-  SidebarMenu,
-  SidebarMenuItem,
   SidebarFooter,
   SidebarContent,
-  SidebarMenuButton,
+  useSidebar,
 } from "@/components/ui/sidebar";
 import { Icons } from "@/components/icons";
-import { UserCircle } from "lucide-react";
 import { AppSidebarClient } from "./app-sidebar-client";
+import { UserNav, UserNavCompact } from "@/components/auth/user-nav";
 
 
 export function AppSidebar() {
+  const { state } = useSidebar();
+  const isCollapsed = state === "collapsed";
 
   return (
     <Sidebar collapsible="icon">
@@ -32,14 +32,7 @@ export function AppSidebar() {
         <AppSidebarClient />
       </SidebarContent>
       <SidebarFooter>
-        <SidebarMenu>
-          <SidebarMenuItem>
-             <SidebarMenuButton tooltip="Profile">
-                <UserCircle className="w-5 h-5" />
-                <span data-sidebar-expanded-only="true">Jane Doe</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
+        {isCollapsed ? <UserNavCompact /> : <UserNav />}
       </SidebarFooter>
     </Sidebar>
   );

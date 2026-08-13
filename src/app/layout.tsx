@@ -1,10 +1,9 @@
 import type { Metadata } from 'next';
 import './globals.css';
 import { cn } from '@/lib/utils';
-import { SidebarProvider, SidebarInset } from '@/components/ui/sidebar';
-import { AppSidebar } from '@/components/layout/app-sidebar';
 import { Toaster } from "@/components/ui/toaster"
 import { AppProviders } from "@/components/providers/app-providers";
+import { MainLayout } from "@/components/layout/main-layout";
 
 export const metadata: Metadata = {
   title: 'EcoSort Vision',
@@ -25,14 +24,7 @@ export default function RootLayout({
       </head>
       <body className={cn('font-body antialiased', 'min-h-screen bg-background font-sans')}>
         <AppProviders>
-          <SidebarProvider>
-            <div className="flex min-h-screen">
-              <AppSidebar />
-              <SidebarInset className="flex-1">
-                <main className="p-4 md:p-6 lg:p-8">{children}</main>
-              </SidebarInset>
-            </div>
-          </SidebarProvider>
+          <MainLayout>{children}</MainLayout>
         </AppProviders>
         <Toaster />
       </body>

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect, ReactNode } from "react";
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, ReactNode } from "react";
 
 export interface Message {
   id: string;
@@ -214,55 +214,58 @@ export function MessagingProvider({ children }: { children: ReactNode }) {
     }
   }, [state]);
 
-  const getConversation = (id: string) => {
+  const getConversation = useCallback((id: string) => {
     return state.conversations.find((c) => c.id === id);
-  };
+  }, [state]);
 
-  const getOrCreateConversation = (
-    sellerId: string,
-    sellerName: string,
-    productId?: string,
-    productTitle?: string,
-    productImage?: string
-  ) => {
-    // Check if conversation already exists
-    const existing = state.conversations.find(
-      (c) =>
-        c.participants.some((p) => p.id === sellerId) &&
-        (productId ? c.productId === productId : true)
-    );
+  const getOrCreateConversation = useCallback(
+    (
+      sellerId: string,
+      sellerName: string,
+      productId?: string,
+      productTitle?: string,
+      productImage?: string
+    ) => {
+      // Check if conversation already exists
+      const existing = state.conversations.find(
+        (c) =>
+          c.participants.some((p) => p.id === sellerId) &&
+          (productId ? c.productId === productId : true)
+      );
 
-    if (existing) {
-      return existing.id;
-    }
+      if (existing) {
+        return existing.id;
+      }
 
-    // Create new conversation
-    const newConversation: Conversation = {
-      id: `conv-${Date.now()}`,
-      participants: [
-        { id: state.currentUserId, name: state.currentUserName },
-        { id: sellerId, name: sellerName },
-      ],
-      productId,
-      productTitle,
-      productImage,
-      unreadCount: 0,
-      createdAt: new Date(),
-    };
+      // Create new conversation
+      const newConversation: Conversation = {
+        id: `conv-${Date.now()}`,
+        participants: [
+          { id: state.currentUserId, name: state.currentUserName },
+          { id: sellerId, name: sellerName },
+        ],
+        productId,
+        productTitle,
+        productImage,
+        unreadCount: 0,
+        createdAt: new Date(),
+      };
 
-    setState((prev) => ({
-      ...prev,
-      conversations: [newConversation, ...prev.conversations],
-      messages: {
-        ...prev.messages,
-        [newConversation.id]: [],
-      },
-    }));
+      setState((prev) => ({
+        ...prev,
+        conversations: [newConversation, ...prev.conversations],
+        messages: {
+          ...prev.messages,
+          [newConversation.id]: [],
+        },
+      }));
 
-    return newConversation.id;
-  };
+      return newConversation.id;
+    },
+    [state]
+  );
 
-  const deleteConversation = (id: string) => {
+  const deleteConversation = useCallback((id: string) => {
     setState((prev) => {
       const { [id]: removed, ...restMessages } = prev.messages;
       return {
@@ -271,18 +274,19 @@ export function MessagingProvider({ children }: { children: ReactNode }) {
         messages: restMessages,
       };
     });
-  };
+  }, []);
 
-  const getMessages = (conversationId: string) => {
+  const getMessages = useCallback((conversationId: string) => {
     return state.messages[conversationId] || [];
-  };
+  }, [state]);
 
-  const sendMessage = (
-    conversationId: string,
-    content: string,
-    type: Message["type"] = "text",
-    productId?: string
-  ) => {
+  const sendMessage = useCallback(
+    (
+      conversationId: string,
+      content: string,
+      type: Message["type"] = "text",
+      productId?: string
+    ) => {
     const newMessage: Message = {
       id: `msg-${Date.now()}`,
       conversationId,
@@ -374,9 +378,9 @@ export function MessagingProvider({ children }: { children: ReactNode }) {
         }
       }, 2000 + Math.random() * 3000);
     }
-  };
+  }, [state]);
 
-  const markAsRead = (conversationId: string) => {
+  const markAsRead = useCallback((conversationId: string) => {
     setState((prev) => ({
       ...prev,
       conversations: prev.conversations.map((c) =>
@@ -390,34 +394,47 @@ export function MessagingProvider({ children }: { children: ReactNode }) {
         })),
       },
     }));
-  };
+  }, []);
 
-  const getTotalUnreadCount = () => {
+  const getTotalUnreadCount = useCallback(() => {
     return state.conversations.reduce((sum, c) => sum + c.unreadCount, 0);
-  };
+  }, [state]);
 
-  const setCurrentUser = (id: string, name: string) => {
+  const setCurrentUser = useCallback((id: string, name: string) => {
     setState((prev) => ({
       ...prev,
       currentUserId: id,
       currentUserName: name,
     }));
-  };
+  }, []);
+
+  const contextValue = useMemo(
+    () => ({
+      ...state,
+      getConversation,
+      getOrCreateConversation,
+      deleteConversation,
+      getMessages,
+      sendMessage,
+      markAsRead,
+      getTotalUnreadCount,
+      setCurrentUser,
+    }),
+    [
+      state,
+      getConversation,
+      getOrCreateConversation,
+      deleteConversation,
+      getMessages,
+      sendMessage,
+      markAsRead,
+      getTotalUnreadCount,
+      setCurrentUser,
+    ]
+  );
 
   return (
-    <MessagingContext.Provider
-      value={{
-        ...state,
-        getConversation,
-        getOrCreateConversation,
-        deleteConversation,
-        getMessages,
-        sendMessage,
-        markAsRead,
-        getTotalUnreadCount,
-        setCurrentUser,
-      }}
-    >
+    <MessagingContext.Provider value={contextValue}>
       {children}
     </MessagingContext.Provider>
   );
