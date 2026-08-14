@@ -1,30 +1,45 @@
-"""SQLite persistence layer for EcoSort Vision.
+"""PostgreSQL persistence layer for EcoSort Vision.
 
-Free, self-hosted storage: a single `ecosort.db` file next to this module.
-Uses only the Python standard library (sqlite3) — zero extra dependencies.
-
-The tables cover users, marketplace products + reviews + orders, messaging
-(conversations + messages), scan history, and alerts. Dates are stored as ISO
-strings; the row->dict helpers below return camelCase shapes that match the
-TypeScript types used by the Next.js frontend.
+Hosted Postgres (Neon or Supabase) replaces the old local SQLite file. The
+connection string is read from DATABASE_URL (set it in EcoSort-Vision/.env.local
+or in the environment). The row->dict helpers return camelCase shapes that match
+the TypeScript types used by the Next.js frontend — the REST API exposed in
+app.py is unchanged.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import sqlite3
 import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-DB_PATH = os.path.join(os.path.dirname(__file__), "ecosort.db")
+import psycopg
+from dotenv import load_dotenv
+from psycopg.rows import dict_row
+
+# Load DATABASE_URL from the Next.js .env.local (where the Clerk keys live) and
+# from a yolo-service/.env if present. load_dotenv never overrides real env vars.
+_SERVICE_DIR = os.path.dirname(os.path.abspath(__file__))
+_PROJECT_ROOT = os.path.dirname(_SERVICE_DIR)
+load_dotenv(os.path.join(_PROJECT_ROOT, ".env.local"))
+load_dotenv(os.path.join(_SERVICE_DIR, ".env"))
+
+DATABASE_URL = os.getenv("DATABASE_URL")
+if not DATABASE_URL:
+    raise RuntimeError(
+        "DATABASE_URL is not set. Add your PostgreSQL connection string "
+        "(Neon or Supabase) to EcoSort-Vision/.env.local, e.g.\n"
+        'DATABASE_URL="postgresql://user:password@host/dbname?sslmode=require"\n'
+        "See EcoSort-Vision/.env.example and the README for details."
+    )
 
 # Reentrant so helpers that re-query (e.g. create_product -> get_product) can be
 # called from inside a locked block without deadlocking.
 _lock = threading.RLock()
-_conn: sqlite3.Connection | None = None
+_conn: psycopg.Connection | None = None
 _initialized = False
 
 
@@ -40,22 +55,46 @@ def _uid() -> str:
     return str(uuid.uuid4())
 
 
-def get_conn() -> sqlite3.Connection:
+def _exec_script(conn: psycopg.Connection, script: str) -> None:
+    """Run a multi-statement SQL script (psycopg3 has no executescript)."""
+    for statement in script.split(";"):
+        if statement.strip():
+            conn.execute(statement)
+    conn.commit()
+
+
+def _connect() -> psycopg.Connection:
+    # connect_timeout so a dead/unreachable database fails fast instead of
+    # hanging the backend for minutes.
+    conn = psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=10)
+    return conn
+
+
+def get_conn() -> psycopg.Connection:
     global _conn, _initialized
     with _lock:
-        if _conn is None:
-            _conn = sqlite3.connect(DB_PATH, check_same_thread=False)
-            _conn.row_factory = sqlite3.Row
-            _conn.execute("PRAGMA journal_mode=WAL")
-            _conn.execute("PRAGMA foreign_keys=ON")
+        if _conn is None or _conn.closed:
+            _conn = _connect()
+        else:
+            # Cheap liveness probe so we survive idle timeouts (hosted Postgres
+            # terminates connections after a few minutes of inactivity).
+            try:
+                _conn.execute("SELECT 1").close()
+            except psycopg.OperationalError:
+                try:
+                    _conn.close()
+                except Exception:
+                    pass
+                _conn = _connect()
         if not _initialized:
             _create_schema(_conn)
             _initialized = True
         return _conn
 
 
-def _create_schema(conn: sqlite3.Connection) -> None:
-    conn.executescript(
+def _create_schema(conn: psycopg.Connection) -> None:
+    _exec_script(
+        conn,
         """
         CREATE TABLE IF NOT EXISTS users (
           id          TEXT PRIMARY KEY,
@@ -152,7 +191,7 @@ def _create_schema(conn: sqlite3.Connection) -> None:
         CREATE TABLE IF NOT EXISTS scans (
           id                    TEXT PRIMARY KEY,
           user_id               TEXT,
-          timestamp             INTEGER,
+          timestamp             BIGINT,        -- epoch milliseconds
           source                TEXT DEFAULT 'upload',
           waste_type            TEXT,
           waste_type_confidence REAL DEFAULT 0,
@@ -181,9 +220,8 @@ def _create_schema(conn: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_orders_buyer ON orders(buyer_id);
         CREATE INDEX IF NOT EXISTS idx_orders_seller ON orders(seller_id);
         CREATE INDEX IF NOT EXISTS idx_scans_user ON scans(user_id);
-        """
+        """,
     )
-    conn.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -191,7 +229,7 @@ def _create_schema(conn: sqlite3.Connection) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _row_to_product(row: sqlite3.Row, reviews: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+def _row_to_product(row: dict[str, Any], reviews: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     avg = 0.0
     if reviews is not None and reviews:
         avg = round(sum(r["rating"] for r in reviews) / len(reviews), 1)
@@ -222,7 +260,7 @@ def _row_to_product(row: sqlite3.Row, reviews: list[dict[str, Any]] | None = Non
     }
 
 
-def _row_to_message(row: sqlite3.Row) -> dict[str, Any]:
+def _row_to_message(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": row["id"],
         "conversationId": row["conversation_id"],
@@ -236,7 +274,7 @@ def _row_to_message(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-def _row_to_conversation(row: sqlite3.Row, last: dict[str, Any] | None, unread: int) -> dict[str, Any]:
+def _row_to_conversation(row: dict[str, Any], last: dict[str, Any] | None, unread: int) -> dict[str, Any]:
     return {
         "id": row["id"],
         "participants": json.loads(row["participants"] or "[]"),
@@ -250,7 +288,7 @@ def _row_to_conversation(row: sqlite3.Row, last: dict[str, Any] | None, unread: 
     }
 
 
-def _row_to_scan(row: sqlite3.Row) -> dict[str, Any]:
+def _row_to_scan(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": row["id"],
         "timestamp": row["timestamp"],
@@ -264,7 +302,7 @@ def _row_to_scan(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-def _row_to_order(row: sqlite3.Row, buyer_email: str | None = None) -> dict[str, Any]:
+def _row_to_order(row: dict[str, Any], buyer_email: str | None = None) -> dict[str, Any]:
     items = json.loads(row["items"] or "[]")
     return {
         "id": row["id"],
@@ -284,7 +322,7 @@ def _row_to_order(row: sqlite3.Row, buyer_email: str | None = None) -> dict[str,
     }
 
 
-def _row_to_alert(row: sqlite3.Row) -> dict[str, Any]:
+def _row_to_alert(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": row["id"],
         "type": row["type"],
@@ -296,7 +334,7 @@ def _row_to_alert(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-def _row_to_user(row: sqlite3.Row) -> dict[str, Any]:
+def _row_to_user(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": row["id"],
         "email": row["email"],
@@ -330,13 +368,13 @@ def upsert_user(data: dict[str, Any]) -> dict[str, Any]:
     """Create or update a user by email. Returns the stored user dict."""
     conn = get_conn()
     with _lock:
-        existing = conn.execute("SELECT id FROM users WHERE email = ?", (data.get("email"),)).fetchone()
+        existing = conn.execute("SELECT id FROM users WHERE email = %s", (data.get("email"),)).fetchone()
         uid = existing["id"] if existing else data.get("id") or _uid()
         conn.execute(
             """
             INSERT INTO users (id, email, name, role, account_type, department, employee_id,
                                phone, address, verified, eco_score, avatar, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT(id) DO UPDATE SET
               email=excluded.email, name=excluded.name, role=excluded.role,
               account_type=excluded.account_type, department=excluded.department,
@@ -360,7 +398,7 @@ def upsert_user(data: dict[str, Any]) -> dict[str, Any]:
             ),
         )
         conn.commit()
-        row = conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+        row = conn.execute("SELECT * FROM users WHERE id = %s", (uid,)).fetchone()
         return _row_to_user(row)
 
 
@@ -369,8 +407,8 @@ def upsert_user(data: dict[str, Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def _product_reviews(conn: sqlite3.Connection, product_id: str) -> list[dict[str, Any]]:
-    rows = conn.execute("SELECT * FROM reviews WHERE product_id = ? ORDER BY created_at DESC", (product_id,)).fetchall()
+def _product_reviews(conn: psycopg.Connection, product_id: str) -> list[dict[str, Any]]:
+    rows = conn.execute("SELECT * FROM reviews WHERE product_id = %s ORDER BY created_at DESC", (product_id,)).fetchall()
     return [
         {
             "id": r["id"],
@@ -396,7 +434,7 @@ def list_products() -> list[dict[str, Any]]:
 def get_product(product_id: str) -> dict[str, Any] | None:
     conn = get_conn()
     with _lock:
-        row = conn.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
+        row = conn.execute("SELECT * FROM products WHERE id = %s", (product_id,)).fetchone()
         if row is None:
             return None
         return _row_to_product(row, _product_reviews(conn, product_id))
@@ -412,7 +450,7 @@ def create_product(data: dict[str, Any]) -> dict[str, Any]:
                                   status, images, seller_name, seller_contact, seller_location, seller_id,
                                   created_at, views, tags, is_featured, quantity, delivery_option,
                                   shipping_cost, eco_impact_score, negotiable)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (
                 pid,
@@ -446,7 +484,7 @@ def create_product(data: dict[str, Any]) -> dict[str, Any]:
 def update_product(product_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
     conn = get_conn()
     with _lock:
-        row = conn.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
+        row = conn.execute("SELECT * FROM products WHERE id = %s", (product_id,)).fetchone()
         if row is None:
             return None
         mapping = {
@@ -481,11 +519,11 @@ def update_product(product_id: str, updates: dict[str, Any]) -> dict[str, Any] |
                     val = 1 if val else 0
                 elif key == "negotiable":
                     val = 1 if val else 0
-                sets.append(f"{col} = ?")
+                sets.append(f"{col} = %s")
                 params.append(val)
         if sets:
             params.append(product_id)
-            conn.execute(f"UPDATE products SET {', '.join(sets)} WHERE id = ?", params)
+            conn.execute(f"UPDATE products SET {', '.join(sets)} WHERE id = %s", params)
             conn.commit()
         return get_product(product_id)
 
@@ -493,7 +531,7 @@ def update_product(product_id: str, updates: dict[str, Any]) -> dict[str, Any] |
 def delete_product(product_id: str) -> bool:
     conn = get_conn()
     with _lock:
-        cur = conn.execute("DELETE FROM products WHERE id = ?", (product_id,))
+        cur = conn.execute("DELETE FROM products WHERE id = %s", (product_id,))
         conn.commit()
         return cur.rowcount > 0
 
@@ -501,7 +539,7 @@ def delete_product(product_id: str) -> bool:
 def increment_product_views(product_id: str) -> dict[str, Any] | None:
     conn = get_conn()
     with _lock:
-        conn.execute("UPDATE products SET views = views + 1 WHERE id = ?", (product_id,))
+        conn.execute("UPDATE products SET views = views + 1 WHERE id = %s", (product_id,))
         conn.commit()
         return get_product(product_id)
 
@@ -514,7 +552,7 @@ def add_review(product_id: str, data: dict[str, Any]) -> dict[str, Any] | None:
     with _lock:
         conn.execute(
             "INSERT INTO reviews (id, product_id, user_id, user_name, rating, comment, created_at, helpful) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, 0)",
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, 0)",
             (
                 rid,
                 product_id,
@@ -532,9 +570,9 @@ def add_review(product_id: str, data: dict[str, Any]) -> dict[str, Any] | None:
 def mark_review_helpful(review_id: str) -> dict[str, Any] | None:
     conn = get_conn()
     with _lock:
-        conn.execute("UPDATE reviews SET helpful = helpful + 1 WHERE id = ?", (review_id,))
+        conn.execute("UPDATE reviews SET helpful = helpful + 1 WHERE id = %s", (review_id,))
         conn.commit()
-        row = conn.execute("SELECT product_id FROM reviews WHERE id = ?", (review_id,)).fetchone()
+        row = conn.execute("SELECT product_id FROM reviews WHERE id = %s", (review_id,)).fetchone()
         if row is None:
             return None
         return get_product(row["product_id"])
@@ -551,10 +589,10 @@ def list_orders(buyer_id: str | None = None, seller_id: str | None = None) -> li
         sql = "SELECT o.*, u.email AS buyer_email FROM orders o LEFT JOIN users u ON o.buyer_id = u.id"
         params: list[Any] = []
         if buyer_id:
-            sql += " WHERE o.buyer_id = ?"
+            sql += " WHERE o.buyer_id = %s"
             params.append(buyer_id)
         elif seller_id:
-            sql += " WHERE o.seller_id = ?"
+            sql += " WHERE o.seller_id = %s"
             params.append(seller_id)
         sql += " ORDER BY o.created_at DESC"
         rows = conn.execute(sql, params).fetchall()
@@ -568,7 +606,7 @@ def create_order(data: dict[str, Any]) -> dict[str, Any]:
         conn.execute(
             "INSERT INTO orders (id, order_number, buyer_id, buyer_name, seller_id, items, total, status, "
             "payment_status, tracking_number, shipping_address, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (
                 oid,
                 data.get("orderNumber") or f"ECO-{oid[:8].upper()}",
@@ -585,14 +623,14 @@ def create_order(data: dict[str, Any]) -> dict[str, Any]:
             ),
         )
         conn.commit()
-        row = conn.execute("SELECT * FROM orders WHERE id = ?", (oid,)).fetchone()
+        row = conn.execute("SELECT * FROM orders WHERE id = %s", (oid,)).fetchone()
         return _row_to_order(row)  # type: ignore[arg-type]
 
 
 def delete_order(order_id: str) -> bool:
     conn = get_conn()
     with _lock:
-        cur = conn.execute("DELETE FROM orders WHERE id = ?", (order_id,))
+        cur = conn.execute("DELETE FROM orders WHERE id = %s", (order_id,))
         conn.commit()
         return cur.rowcount > 0
 
@@ -600,7 +638,7 @@ def delete_order(order_id: str) -> bool:
 def update_order(order_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
     conn = get_conn()
     with _lock:
-        row = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+        row = conn.execute("SELECT * FROM orders WHERE id = %s", (order_id,)).fetchone()
         if row is None:
             return None
         mapping = {
@@ -609,13 +647,13 @@ def update_order(order_id: str, updates: dict[str, Any]) -> dict[str, Any] | Non
             "trackingNumber": "tracking_number",
             "shippingAddress": "shipping_address",
         }
-        sets = [f"{col} = ?" for key, col in mapping.items() if key in updates]
+        sets = [f"{col} = %s" for key, col in mapping.items() if key in updates]
         params = [updates[key] for key in mapping if key in updates]
         if sets:
             params.append(order_id)
-            conn.execute(f"UPDATE orders SET {', '.join(sets)} WHERE id = ?", params)
+            conn.execute(f"UPDATE orders SET {', '.join(sets)} WHERE id = %s", params)
             conn.commit()
-        row = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+        row = conn.execute("SELECT * FROM orders WHERE id = %s", (order_id,)).fetchone()
         return _row_to_order(row)  # type: ignore[arg-type]
 
 
@@ -624,15 +662,15 @@ def update_order(order_id: str, updates: dict[str, Any]) -> dict[str, Any] | Non
 # ---------------------------------------------------------------------------
 
 
-def _conversation_last_and_unread(conn: sqlite3.Connection, conv_id: str, user_id: str | None) -> tuple[dict[str, Any] | None, int]:
+def _conversation_last_and_unread(conn: psycopg.Connection, conv_id: str, user_id: str | None) -> tuple[dict[str, Any] | None, int]:
     last = conn.execute(
-        "SELECT * FROM messages WHERE conversation_id = ? ORDER BY created_at DESC LIMIT 1",
+        "SELECT * FROM messages WHERE conversation_id = %s ORDER BY created_at DESC LIMIT 1",
         (conv_id,),
     ).fetchone()
     unread = 0
     if user_id:
         row = conn.execute(
-            "SELECT COUNT(*) AS n FROM messages WHERE conversation_id = ? AND sender_id != ? AND read = 0",
+            "SELECT COUNT(*) AS n FROM messages WHERE conversation_id = %s AND sender_id != %s AND read = 0",
             (conv_id, user_id),
         ).fetchone()
         unread = int(row["n"])
@@ -643,7 +681,7 @@ def list_conversations(user_id: str) -> list[dict[str, Any]]:
     conn = get_conn()
     with _lock:
         rows = conn.execute(
-            "SELECT * FROM conversations WHERE buyer_id = ? OR seller_id = ? ORDER BY created_at DESC",
+            "SELECT * FROM conversations WHERE buyer_id = %s OR seller_id = %s ORDER BY created_at DESC",
             (user_id, user_id),
         ).fetchall()
         out = []
@@ -668,12 +706,12 @@ def get_or_create_conversation(data: dict[str, Any]) -> dict[str, Any]:
     with _lock:
         if product_id:
             row = conn.execute(
-                "SELECT * FROM conversations WHERE buyer_id = ? AND seller_id = ? AND product_id = ? LIMIT 1",
+                "SELECT * FROM conversations WHERE buyer_id = %s AND seller_id = %s AND product_id = %s LIMIT 1",
                 (buyer_id, seller_id, product_id),
             ).fetchone()
         else:
             row = conn.execute(
-                "SELECT * FROM conversations WHERE buyer_id = ? AND seller_id = ? LIMIT 1",
+                "SELECT * FROM conversations WHERE buyer_id = %s AND seller_id = %s LIMIT 1",
                 (buyer_id, seller_id),
             ).fetchone()
         if row is None:
@@ -688,7 +726,7 @@ def get_or_create_conversation(data: dict[str, Any]) -> dict[str, Any]:
             )
             conn.execute(
                 "INSERT INTO conversations (id, buyer_id, buyer_name, seller_id, seller_name, participants, "
-                "product_id, product_title, product_image, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "product_id, product_title, product_image, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 (
                     cid,
                     buyer_id,
@@ -703,7 +741,7 @@ def get_or_create_conversation(data: dict[str, Any]) -> dict[str, Any]:
                 ),
             )
             conn.commit()
-            row = conn.execute("SELECT * FROM conversations WHERE id = ?", (cid,)).fetchone()
+            row = conn.execute("SELECT * FROM conversations WHERE id = %s", (cid,)).fetchone()
         last, unread = _conversation_last_and_unread(conn, row["id"], buyer_id or None)
         return _row_to_conversation(row, last, unread)
 
@@ -711,8 +749,8 @@ def get_or_create_conversation(data: dict[str, Any]) -> dict[str, Any]:
 def delete_conversation(conv_id: str) -> bool:
     conn = get_conn()
     with _lock:
-        conn.execute("DELETE FROM messages WHERE conversation_id = ?", (conv_id,))
-        cur = conn.execute("DELETE FROM conversations WHERE id = ?", (conv_id,))
+        conn.execute("DELETE FROM messages WHERE conversation_id = %s", (conv_id,))
+        cur = conn.execute("DELETE FROM conversations WHERE id = %s", (conv_id,))
         conn.commit()
         return cur.rowcount > 0
 
@@ -721,7 +759,7 @@ def list_messages(conv_id: str) -> list[dict[str, Any]]:
     conn = get_conn()
     with _lock:
         rows = conn.execute(
-            "SELECT * FROM messages WHERE conversation_id = ? ORDER BY created_at ASC",
+            "SELECT * FROM messages WHERE conversation_id = %s ORDER BY created_at ASC",
             (conv_id,),
         ).fetchall()
         return [_row_to_message(r) for r in rows]
@@ -730,13 +768,13 @@ def list_messages(conv_id: str) -> list[dict[str, Any]]:
 def send_message(conv_id: str, data: dict[str, Any]) -> dict[str, Any] | None:
     conn = get_conn()
     with _lock:
-        row = conn.execute("SELECT id FROM conversations WHERE id = ?", (conv_id,)).fetchone()
+        row = conn.execute("SELECT id FROM conversations WHERE id = %s", (conv_id,)).fetchone()
         if row is None:
             return None
         mid = _uid()
         conn.execute(
             "INSERT INTO messages (id, conversation_id, sender_id, sender_name, content, type, product_id, read, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)",
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, 0, %s)",
             (
                 mid,
                 conv_id,
@@ -749,7 +787,7 @@ def send_message(conv_id: str, data: dict[str, Any]) -> dict[str, Any] | None:
             ),
         )
         conn.commit()
-        row = conn.execute("SELECT * FROM messages WHERE id = ?", (mid,)).fetchone()
+        row = conn.execute("SELECT * FROM messages WHERE id = %s", (mid,)).fetchone()
         return _row_to_message(row)  # type: ignore[arg-type]
 
 
@@ -758,12 +796,12 @@ def mark_conversation_read(conv_id: str, user_id: str) -> int:
     conn = get_conn()
     with _lock:
         conn.execute(
-            "UPDATE messages SET read = 1 WHERE conversation_id = ? AND sender_id != ? AND read = 0",
+            "UPDATE messages SET read = 1 WHERE conversation_id = %s AND sender_id != %s AND read = 0",
             (conv_id, user_id),
         )
         conn.commit()
         row = conn.execute(
-            "SELECT COUNT(*) AS n FROM messages WHERE conversation_id = ? AND sender_id != ? AND read = 0",
+            "SELECT COUNT(*) AS n FROM messages WHERE conversation_id = %s AND sender_id != %s AND read = 0",
             (conv_id, user_id),
         ).fetchone()
         return int(row["n"])
@@ -779,12 +817,12 @@ def list_scans(user_id: str | None = None, limit: int = 200) -> list[dict[str, A
     with _lock:
         if user_id:
             rows = conn.execute(
-                "SELECT * FROM scans WHERE user_id = ? ORDER BY timestamp DESC LIMIT ?",
+                "SELECT * FROM scans WHERE user_id = %s ORDER BY timestamp DESC LIMIT %s",
                 (user_id, limit),
             ).fetchall()
         else:
             rows = conn.execute(
-                "SELECT * FROM scans ORDER BY timestamp DESC LIMIT ?",
+                "SELECT * FROM scans ORDER BY timestamp DESC LIMIT %s",
                 (limit,),
             ).fetchall()
         return [_row_to_scan(r) for r in rows]
@@ -796,7 +834,7 @@ def create_scan(data: dict[str, Any]) -> dict[str, Any]:
     with _lock:
         conn.execute(
             "INSERT INTO scans (id, user_id, timestamp, source, waste_type, waste_type_confidence, "
-            "bin_suggestion, bin_confidence, image_url, detections) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "bin_suggestion, bin_confidence, image_url, detections) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (
                 sid,
                 data.get("userId"),
@@ -811,7 +849,7 @@ def create_scan(data: dict[str, Any]) -> dict[str, Any]:
             ),
         )
         conn.commit()
-        row = conn.execute("SELECT * FROM scans WHERE id = ?", (sid,)).fetchone()
+        row = conn.execute("SELECT * FROM scans WHERE id = %s", (sid,)).fetchone()
         return _row_to_scan(row)  # type: ignore[arg-type]
 
 
@@ -832,7 +870,7 @@ def list_alerts(limit: int = 100) -> list[dict[str, Any]]:
     conn = get_conn()
     with _lock:
         rows = conn.execute(
-            "SELECT * FROM alerts ORDER BY created_at DESC LIMIT ?",
+            "SELECT * FROM alerts ORDER BY created_at DESC LIMIT %s",
             (limit,),
         ).fetchall()
         return [_row_to_alert(r) for r in rows]
@@ -844,7 +882,7 @@ def create_alert(data: dict[str, Any]) -> dict[str, Any]:
     with _lock:
         conn.execute(
             "INSERT INTO alerts (id, type, description, severity, status, bin_id, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "VALUES (%s, %s, %s, %s, %s, %s, %s)",
             (
                 aid,
                 data.get("type", "info"),
@@ -856,24 +894,24 @@ def create_alert(data: dict[str, Any]) -> dict[str, Any]:
             ),
         )
         conn.commit()
-        row = conn.execute("SELECT * FROM alerts WHERE id = ?", (aid,)).fetchone()
+        row = conn.execute("SELECT * FROM alerts WHERE id = %s", (aid,)).fetchone()
         return _row_to_alert(row)  # type: ignore[arg-type]
 
 
 def update_alert(alert_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
     conn = get_conn()
     with _lock:
-        row = conn.execute("SELECT * FROM alerts WHERE id = ?", (alert_id,)).fetchone()
+        row = conn.execute("SELECT * FROM alerts WHERE id = %s", (alert_id,)).fetchone()
         if row is None:
             return None
         mapping = {"type": "type", "description": "description", "severity": "severity", "status": "status", "binId": "bin_id"}
-        sets = [f"{col} = ?" for key, col in mapping.items() if key in updates]
+        sets = [f"{col} = %s" for key, col in mapping.items() if key in updates]
         params = [updates[key] for key in mapping if key in updates]
         if sets:
             params.append(alert_id)
-            conn.execute(f"UPDATE alerts SET {', '.join(sets)} WHERE id = ?", params)
+            conn.execute(f"UPDATE alerts SET {', '.join(sets)} WHERE id = %s", params)
             conn.commit()
-        row = conn.execute("SELECT * FROM alerts WHERE id = ?", (alert_id,)).fetchone()
+        row = conn.execute("SELECT * FROM alerts WHERE id = %s", (alert_id,)).fetchone()
         return _row_to_alert(row)  # type: ignore[arg-type]
 
 
@@ -885,7 +923,8 @@ def update_alert(alert_id: str, updates: dict[str, Any]) -> dict[str, Any] | Non
 def seed_database() -> dict[str, int]:
     conn = get_conn()
     with _lock:
-        conn.executescript(
+        _exec_script(
+            conn,
             """
             DELETE FROM reviews;
             DELETE FROM messages;
@@ -895,9 +934,8 @@ def seed_database() -> dict[str, int]:
             DELETE FROM scans;
             DELETE FROM alerts;
             DELETE FROM users;
-            """
+            """,
         )
-        conn.commit()
 
         users = [
             ("gov-1", "admin@ecosort.gov", "John Administrator", "government", None, "Waste Management", "GOV-2024-001", None, None, 1, 0, None),
@@ -908,7 +946,7 @@ def seed_database() -> dict[str, int]:
         for u in users:
             conn.execute(
                 "INSERT INTO users (id, email, name, role, account_type, department, employee_id, phone, address, verified, eco_score, avatar, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 (*u, _iso_ago(days=200)),
             )
 
@@ -1030,7 +1068,7 @@ def seed_database() -> dict[str, int]:
                 "INSERT INTO products (id, title, description, price, original_price, category, condition, status, "
                 "images, seller_name, seller_contact, seller_location, seller_id, created_at, views, tags, "
                 "is_featured, quantity, delivery_option, shipping_cost, eco_impact_score, negotiable) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, 'available', ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, 'available', %s, %s, %s, %s, NULL, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 (
                     p["id"], p["title"], p["description"], p["price"], p.get("originalPrice"), p["category"],
                     p["condition"], json.dumps(p["images"]), p["seller_name"], p["seller_contact"],
@@ -1048,7 +1086,7 @@ def seed_database() -> dict[str, int]:
         for r in reviews:
             conn.execute(
                 "INSERT INTO reviews (id, product_id, user_id, user_name, rating, comment, created_at, helpful) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
                 r,
             )
 
@@ -1079,7 +1117,7 @@ def seed_database() -> dict[str, int]:
         for c in conversations:
             conn.execute(
                 "INSERT INTO conversations (id, buyer_id, buyer_name, seller_id, seller_name, participants, "
-                "product_id, product_title, product_image, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "product_id, product_title, product_image, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 c,
             )
 
@@ -1097,7 +1135,7 @@ def seed_database() -> dict[str, int]:
         for m in messages:
             conn.execute(
                 "INSERT INTO messages (id, conversation_id, sender_id, sender_name, content, type, product_id, read, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 m,
             )
 
@@ -1128,7 +1166,7 @@ def seed_database() -> dict[str, int]:
         for o in seed_orders:
             conn.execute(
                 "INSERT INTO orders (id, order_number, buyer_id, buyer_name, seller_id, items, total, status, "
-                "payment_status, tracking_number, shipping_address, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "payment_status, tracking_number, shipping_address, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 o,
             )
 
@@ -1143,7 +1181,7 @@ def seed_database() -> dict[str, int]:
         for i, (sid, user, wt, wtc, bin_s, bc) in enumerate(sample_scans):
             conn.execute(
                 "INSERT INTO scans (id, user_id, timestamp, source, waste_type, waste_type_confidence, "
-                "bin_suggestion, bin_confidence, image_url, detections) VALUES (?, ?, ?, 'upload', ?, ?, ?, ?, '', '[]')",
+                "bin_suggestion, bin_confidence, image_url, detections) VALUES (%s, %s, %s, 'upload', %s, %s, %s, %s, '', '[]')",
                 (sid, user, int((datetime.now(timezone.utc) - timedelta(hours=i * 26)).timestamp() * 1000), wt, wtc, bin_s, bc),
             )
 
@@ -1154,7 +1192,7 @@ def seed_database() -> dict[str, int]:
         ]
         for a in alerts:
             conn.execute(
-                "INSERT INTO alerts (id, type, description, severity, status, bin_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO alerts (id, type, description, severity, status, bin_id, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s)",
                 a,
             )
 

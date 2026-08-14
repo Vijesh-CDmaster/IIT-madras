@@ -29,6 +29,7 @@ yarn-error.log*
 # Environment / Config
 # ===============================
 .env*
+!.env.example
 .genkit/*
 .vercel
 firebase-debug.log

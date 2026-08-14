@@ -164,7 +164,7 @@ export function ReportsProvider({ children }: { children: React.ReactNode }) {
   const [scheduledReports, setScheduledReports] = useState<ScheduledReport[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
 
-  // Scans now live in the SQLite backend; the scan store holds them in state.
+  // Scans now live in the PostgreSQL backend; the scan store holds them in state.
   const { scans } = useScanStore();
   
   // Load from localStorage on mount

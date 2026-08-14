@@ -1,6 +1,7 @@
 /**
  * API client for the EcoSort backend (yolo-service, port 8000 by default).
- * The backend owns the free SQLite database and exposes /db/* REST endpoints.
+ * The backend owns the PostgreSQL database (Neon or Supabase, via DATABASE_URL)
+ * and exposes /db/* REST endpoints.
  * Every call returns { ok, data?, error? } and fails fast when the backend
  * is offline so the UI never hangs.
  */

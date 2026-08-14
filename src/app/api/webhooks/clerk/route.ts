@@ -3,7 +3,7 @@ import { Webhook } from "svix";
 import { API_BASE } from "@/lib/api";
 
 /**
- * Clerk webhook — syncs user profiles into the SQLite backend (yolo-service).
+ * Clerk webhook — syncs user profiles into the PostgreSQL backend (yolo-service).
  *
  * Configure in the Clerk Dashboard: Endpoints → Webhooks →
  * https://<your-app>/api/webhooks/clerk with events `user.created` and

@@ -157,7 +157,7 @@ const MarketplaceContext = createContext<MarketplaceContextType | undefined>(und
 const STORAGE_KEY = "ecosort-marketplace";
 
 // Client-side state that is genuinely per-user ephemeral UX state (kept in
-// localStorage). Products/reviews/orders now live in the SQLite backend.
+// localStorage). Products/reviews/orders now live in the PostgreSQL backend.
 function loadClientState(): Pick<MarketplaceState, "filters" | "wishlist" | "cart" | "recentlyViewed"> {
   const empty = {
     filters: defaultFilters,

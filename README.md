@@ -1,11 +1,17 @@
 
 # EcoSort-Vision
 
-This project has two main parts that need to be running at the same time:
-1.  **The Web App (Next.js)**: This is the user interface you see in your browser.
-2.  **The AI Service (Python)**: This is a local service that handles waste detection.
+AI-powered waste detection and segregation.
 
-You will need **two separate terminal windows** to run both.
+**Stack:**
+- **Web app**: Next.js (React) — UI, routes, Clerk authentication.
+- **Auth**: [Clerk](https://clerk.com) — sign-in/sign-up, sessions, roles.
+- **Database**: PostgreSQL, hosted on [Neon](https://neon.tech) or [Supabase](https://supabase.com) (set `DATABASE_URL`).
+- **AI service**: Python (FastAPI + YOLO) — waste detection from camera/upload, and it also exposes the `/db/*` REST API that the app uses to read and write data.
+
+Two parts run at the same time — you will need **two separate terminal windows**:
+1.  **The Web App (Next.js)**: the user interface you see in your browser.
+2.  **The AI Service (Python)**: a local service that handles waste detection **and** serves as the app's data backend (connected to PostgreSQL).
 
 ## Running the Application
 
@@ -81,6 +87,30 @@ Once the first-time setup is complete, follow these steps in your second termina
     ```
 
 Once both services are running, refresh the app at http://localhost:9002. The "AI Service Offline" message should disappear, and you can start scanning items.
+
+## Database Setup (PostgreSQL)
+
+The app stores its data in PostgreSQL (users, products, orders, messages, scans, alerts). The AI service connects to it using the `DATABASE_URL` environment variable — this works with **Neon** or **Supabase**.
+
+1.  **Create a database** (one time, ~2 minutes):
+    *   **Neon**: sign up at https://neon.tech, create a project, and copy the connection string from the dashboard.
+    *   **Supabase**: sign up at https://supabase.com, create a project, and copy the connection string from **Settings → Database → Connection string → URI**. (You don't need Supabase Auth — Clerk handles authentication.)
+
+2.  **Add it to your environment:** copy `.env.example` to `.env.local` (if you haven't already) and paste your connection string:
+    ```
+    DATABASE_URL=postgresql://user:password@host/dbname?sslmode=require
+    ```
+    The AI service picks it up automatically from `.env.local` (or from the environment).
+
+3.  **Restart the AI service** (if it's running). The schema is created automatically on first use.
+
+4.  **Seed demo data** (one time, optional): the first time you connect, populate the app with sample products, orders, scans, etc.:
+    ```bash
+    curl -X POST http://127.0.0.1:8000/db/seed
+    ```
+    You can check the connection with `curl http://127.0.0.1:8000/db/health` — it returns `{"ok": true, "seeded": true/false}`.
+
+> **Note:** the old local SQLite file (`yolo-service/ecosort.db`) is no longer used. Data lives in your hosted database, so it survives restarts and is shared across machines.
 
     
     

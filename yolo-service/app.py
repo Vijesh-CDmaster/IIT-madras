@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from PIL import Image
 
-from db import (
+from db import (  # noqa: E402  (db.py loads DATABASE_URL from .env.local)
     add_review,
     clear_scans,
     create_alert,
@@ -118,7 +118,7 @@ app.add_middleware(
 
 
 # ---------------------------------------------------------------------------
-# SQLite persistence endpoints (free, self-hosted database)
+# PostgreSQL persistence endpoints (hosted on Neon or Supabase via DATABASE_URL)
 # ---------------------------------------------------------------------------
 
 
