@@ -69,3 +69,6 @@ datasets/
 
 next-env.d.ts
 tsconfig.tsbuildinfo
+yolo-service/*.part
+
+yolo-service/*.pt
