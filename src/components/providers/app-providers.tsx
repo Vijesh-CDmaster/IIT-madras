@@ -16,9 +16,9 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
         <SettingsProvider>
           <MarketplaceProvider>
             <MessagingProvider>
-              <ReportsProvider>
-                <ScanProvider>{children}</ScanProvider>
-              </ReportsProvider>
+              <ScanProvider>
+                <ReportsProvider>{children}</ReportsProvider>
+              </ScanProvider>
             </MessagingProvider>
           </MarketplaceProvider>
         </SettingsProvider>

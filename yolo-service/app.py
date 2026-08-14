@@ -8,8 +8,40 @@ from threading import Lock
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from PIL import Image
+
+from db import (
+    add_review,
+    clear_scans,
+    create_alert,
+    create_order,
+    create_product,
+    delete_order,
+    create_scan,
+    delete_conversation,
+    delete_product,
+    get_or_create_conversation,
+    get_product,
+    increment_product_views,
+    is_seeded,
+    list_alerts,
+    list_conversations,
+    list_messages,
+    list_orders,
+    list_products,
+    list_scans,
+    list_users,
+    mark_conversation_read,
+    mark_review_helpful,
+    seed_database,
+    send_message,
+    update_alert,
+    update_order,
+    update_product,
+    upsert_user,
+)
 
 try:
     from ultralytics import YOLO
@@ -73,7 +105,199 @@ class PredictResponse(BaseModel):
     stable: StableVote | None = None
 
 
-app = FastAPI(title="EcoSort YOLO Service")
+app = FastAPI(title="EcoSort Vision Backend")
+
+# Allow the Next.js frontend (any origin/port) to call the DB + AI endpoints directly.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+# ---------------------------------------------------------------------------
+# SQLite persistence endpoints (free, self-hosted database)
+# ---------------------------------------------------------------------------
+
+
+@app.get("/db/health")
+def db_health() -> dict[str, Any]:
+    return {"ok": True, "seeded": is_seeded()}
+
+
+@app.get("/db/seed-status")
+def db_seed_status() -> dict[str, Any]:
+    return {"ok": True, "seeded": is_seeded()}
+
+
+@app.post("/db/seed")
+def db_seed() -> dict[str, Any]:
+    counts = seed_database()
+    return {"ok": True, **counts}
+
+
+@app.get("/db/users")
+def db_list_users() -> dict[str, Any]:
+    return {"users": list_users()}
+
+
+@app.post("/db/users")
+def db_upsert_user(data: dict[str, Any]) -> dict[str, Any]:
+    return upsert_user(data)
+
+
+@app.get("/db/products")
+def db_list_products() -> dict[str, Any]:
+    return {"products": list_products()}
+
+
+@app.get("/db/products/{product_id}")
+def db_get_product(product_id: str) -> dict[str, Any]:
+    product = get_product(product_id)
+    if product is None:
+        raise HTTPException(status_code=404, detail="Product not found")
+    return product
+
+
+@app.post("/db/products")
+def db_create_product(data: dict[str, Any]) -> dict[str, Any]:
+    return create_product(data)
+
+
+@app.put("/db/products/{product_id}")
+def db_update_product(product_id: str, data: dict[str, Any]) -> dict[str, Any]:
+    product = update_product(product_id, data)
+    if product is None:
+        raise HTTPException(status_code=404, detail="Product not found")
+    return product
+
+
+@app.delete("/db/products/{product_id}")
+def db_delete_product(product_id: str) -> dict[str, Any]:
+    if not delete_product(product_id):
+        raise HTTPException(status_code=404, detail="Product not found")
+    return {"ok": True}
+
+
+@app.post("/db/products/{product_id}/view")
+def db_increment_views(product_id: str) -> dict[str, Any]:
+    product = increment_product_views(product_id)
+    if product is None:
+        raise HTTPException(status_code=404, detail="Product not found")
+    return product
+
+
+@app.post("/db/products/{product_id}/reviews")
+def db_add_review(product_id: str, data: dict[str, Any]) -> dict[str, Any]:
+    product = add_review(product_id, data)
+    if product is None:
+        raise HTTPException(status_code=404, detail="Product not found")
+    return product
+
+
+@app.post("/db/reviews/{review_id}/helpful")
+def db_mark_review_helpful(review_id: str) -> dict[str, Any]:
+    product = mark_review_helpful(review_id)
+    if product is None:
+        raise HTTPException(status_code=404, detail="Review not found")
+    return product
+
+
+@app.get("/db/orders")
+def db_list_orders(buyer_id: str | None = None, seller_id: str | None = None) -> dict[str, Any]:
+    return {"orders": list_orders(buyer_id=buyer_id, seller_id=seller_id)}
+
+
+@app.post("/db/orders")
+def db_create_order(data: dict[str, Any]) -> dict[str, Any]:
+    return create_order(data)
+
+
+@app.patch("/db/orders/{order_id}")
+def db_update_order(order_id: str, data: dict[str, Any]) -> dict[str, Any]:
+    order = update_order(order_id, data)
+    if order is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    return order
+
+
+@app.delete("/db/orders/{order_id}")
+def db_delete_order(order_id: str) -> dict[str, Any]:
+    if not delete_order(order_id):
+        raise HTTPException(status_code=404, detail="Order not found")
+    return {"ok": True}
+
+
+@app.get("/db/conversations")
+def db_list_conversations(user_id: str) -> dict[str, Any]:
+    return {"conversations": list_conversations(user_id)}
+
+
+@app.post("/db/conversations")
+def db_get_or_create_conversation(data: dict[str, Any]) -> dict[str, Any]:
+    return get_or_create_conversation(data)
+
+
+@app.delete("/db/conversations/{conv_id}")
+def db_delete_conversation(conv_id: str) -> dict[str, Any]:
+    if not delete_conversation(conv_id):
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    return {"ok": True}
+
+
+@app.get("/db/conversations/{conv_id}/messages")
+def db_list_messages(conv_id: str) -> dict[str, Any]:
+    return {"messages": list_messages(conv_id)}
+
+
+@app.post("/db/conversations/{conv_id}/messages")
+def db_send_message(conv_id: str, data: dict[str, Any]) -> dict[str, Any]:
+    message = send_message(conv_id, data)
+    if message is None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    return message
+
+
+@app.post("/db/conversations/{conv_id}/read")
+def db_mark_read(conv_id: str, data: dict[str, Any]) -> dict[str, Any]:
+    remaining = mark_conversation_read(conv_id, data.get("userId", ""))
+    return {"unreadCount": remaining}
+
+
+@app.get("/db/scans")
+def db_list_scans(user_id: str | None = None) -> dict[str, Any]:
+    return {"scans": list_scans(user_id=user_id)}
+
+
+@app.post("/db/scans")
+def db_create_scan(data: dict[str, Any]) -> dict[str, Any]:
+    return create_scan(data)
+
+
+@app.delete("/db/scans")
+def db_clear_scans() -> dict[str, Any]:
+    cleared = clear_scans()
+    return {"ok": True, "cleared": cleared}
+
+
+@app.get("/db/alerts")
+def db_list_alerts() -> dict[str, Any]:
+    return {"alerts": list_alerts()}
+
+
+@app.post("/db/alerts")
+def db_create_alert(data: dict[str, Any]) -> dict[str, Any]:
+    return create_alert(data)
+
+
+@app.patch("/db/alerts/{alert_id}")
+def db_update_alert(alert_id: str, data: dict[str, Any]) -> dict[str, Any]:
+    alert = update_alert(alert_id, data)
+    if alert is None:
+        raise HTTPException(status_code=404, detail="Alert not found")
+    return alert
 
 _model_path = os.getenv("YOLO_MODEL_PATH")
 if not _model_path:
@@ -150,29 +374,36 @@ def get_stable_prediction(key: str, new_label: str | None, *, window: int, min_v
 
         return StableVote(label="Thinking...", votes=int(count), window=window, frames=frames, ready=ready, isStable=False)
 
-try:
-    yolo = YOLO(_model_path)
-    _load_error = None
-except Exception as e:
-    # If custom model failed, try pretrained YOLOv8
-    if not _use_pretrained:
-        try:
-            _model_path = "yolov8n.pt"
-            yolo = YOLO(_model_path)
-            _load_error = None
-        except Exception as e2:
+# Allow running the backend for DB/storage work only (no model download).
+_skip_model = os.getenv("ECOSORT_SKIP_MODEL", "").lower() in ("1", "true", "yes")
+
+if _skip_model:
+    yolo = None  # type: ignore[assignment]
+    _load_error = "Model loading skipped (ECOSORT_SKIP_MODEL=1)"
+else:
+    try:
+        yolo = YOLO(_model_path)
+        _load_error = None
+    except Exception as e:
+        # If custom model failed, try pretrained YOLOv8
+        if not _use_pretrained:
+            try:
+                _model_path = "yolov8n.pt"
+                yolo = YOLO(_model_path)
+                _load_error = None
+            except Exception as e2:
+                yolo = None  # type: ignore[assignment]
+                _load_error = f"Custom model failed: {str(e)}. Pretrained also failed: {str(e2)}"
+        else:
             yolo = None  # type: ignore[assignment]
-            _load_error = f"Custom model failed: {str(e)}. Pretrained also failed: {str(e2)}"
-    else:
-        yolo = None  # type: ignore[assignment]
-        _load_error = str(e)
+            _load_error = str(e)
 
 
 @app.get("/")
 def root() -> dict[str, Any]:
     return {
-        "service": "EcoSort YOLO Service",
-        "endpoints": ["/health", "/predict", "/docs"],
+        "service": "EcoSort Vision Backend",
+        "endpoints": ["/health", "/predict", "/db/*", "/docs"],
     }
 
 

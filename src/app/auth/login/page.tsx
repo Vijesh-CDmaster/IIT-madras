@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useAuth, UserRole } from "@/hooks/use-auth-store";
+import { isClerkConfigured } from "@/lib/auth-mode";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -38,6 +39,13 @@ export default function LoginPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
 
+  // With Clerk configured, the real sign-in lives at /sign-in.
+  useEffect(() => {
+    if (isClerkConfigured()) {
+      router.replace("/sign-in");
+    }
+  }, [router]);
+
   // Redirect if already authenticated
   useEffect(() => {
     if (isAuthenticated && user) {
@@ -45,6 +53,10 @@ export default function LoginPage() {
       router.push(redirectPath);
     }
   }, [isAuthenticated, user, router]);
+
+  if (isClerkConfigured()) {
+    return null;
+  }
 
   // Don't render form if already authenticated
   if (isAuthenticated && user) {

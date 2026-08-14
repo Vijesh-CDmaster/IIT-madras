@@ -1,6 +1,7 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { api, type ScanDto } from "@/lib/api";
 
 export type WasteBin = "plastic" | "glass" | "compost" | "landfill";
 
@@ -27,66 +28,45 @@ type ScanStore = {
   clearScans: () => void;
 };
 
-const STORAGE_KEY = "ecosort.scans.v1";
 const MAX_SCANS = 200;
 
-function safeParseScans(raw: string | null): ScanRecord[] {
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter(Boolean)
-      .map((s: any) => {
-        let binSuggestion = s.binSuggestion ?? "landfill";
-        if (binSuggestion === "recycling") {
-          binSuggestion = "plastic";
-        }
-        
-        return {
-          id: String(s.id ?? crypto.randomUUID()),
-          timestamp: Number(s.timestamp ?? Date.now()),
-          source: (s.source === "camera" ? "camera" : "upload") as "camera" | "upload",
-          wasteType: String(s.wasteType ?? "unknown"),
-          wasteTypeConfidence: Number(s.wasteTypeConfidence ?? 0),
-          binSuggestion: binSuggestion as WasteBin,
-          binConfidence: Number(s.binConfidence ?? 0),
-          imageUrl: String(s.imageUrl ?? ""),
-          detections: Array.isArray(s.detections)
-            ? s.detections.map((d: any) => ({ label: String(d.label), confidence: Number(d.confidence ?? 0) }))
-            : undefined,
-        };
-      })
-      .slice(0, MAX_SCANS);
-  } catch {
-    return [];
+function toRecord(dto: ScanDto): ScanRecord {
+  let binSuggestion = dto.binSuggestion ?? "landfill";
+  if (binSuggestion === "recycling") {
+    binSuggestion = "plastic";
   }
-}
-
-function loadInitialScans(): ScanRecord[] {
-  if (typeof window === "undefined") return [];
-  return safeParseScans(window.localStorage.getItem(STORAGE_KEY));
+  return {
+    id: dto.id,
+    timestamp: Number(dto.timestamp ?? Date.now()),
+    source: (dto.source === "camera" ? "camera" : "upload") as "camera" | "upload",
+    wasteType: dto.wasteType ?? "unknown",
+    wasteTypeConfidence: Number(dto.wasteTypeConfidence ?? 0),
+    binSuggestion: binSuggestion as WasteBin,
+    binConfidence: Number(dto.binConfidence ?? 0),
+    imageUrl: dto.imageUrl ?? "",
+    detections: Array.isArray(dto.detections)
+      ? dto.detections.map((d: any) => ({ label: String(d.label), confidence: Number(d.confidence ?? 0) }))
+      : undefined,
+  };
 }
 
 const ScanContext = createContext<ScanStore | null>(null);
 
 export function ScanProvider({ children }: { children: React.ReactNode }) {
-  // Hydration-safe: start empty so server/client first render match.
   const [scans, setScans] = useState<ScanRecord[]>([]);
 
+  // Load scan history from the backend on mount.
   useEffect(() => {
-    setScans(loadInitialScans());
-  }, []);
-
-  useEffect(() => {
-    // Keep store in sync across tabs.
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === STORAGE_KEY) {
-        setScans(safeParseScans(e.newValue));
+    let cancelled = false;
+    api.get<{ scans: ScanDto[] }>("/db/scans").then((res) => {
+      if (cancelled) return;
+      if (res.ok && res.data) {
+        setScans(res.data.scans.map(toRecord).slice(0, MAX_SCANS));
       }
+    });
+    return () => {
+      cancelled = true;
     };
-    window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
   }, []);
 
   const addScan: ScanStore["addScan"] = useCallback((scan) => {
@@ -102,24 +82,36 @@ export function ScanProvider({ children }: { children: React.ReactNode }) {
       detections: scan.detections,
     };
 
-    setScans((prev) => {
-      const next = [record, ...prev].slice(0, MAX_SCANS);
-      try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // ignore
-      }
-      return next;
-    });
+    // Optimistic local insert, then persist to the backend.
+    setScans((prev) => [record, ...prev].slice(0, MAX_SCANS));
+    api
+      .post<ScanDto>("/db/scans", {
+        id: record.id,
+        timestamp: record.timestamp,
+        source: record.source,
+        wasteType: record.wasteType,
+        wasteTypeConfidence: record.wasteTypeConfidence,
+        binSuggestion: record.binSuggestion,
+        binConfidence: record.binConfidence,
+        imageUrl: record.imageUrl,
+        detections: record.detections,
+      })
+      .then((res) => {
+        if (res.ok && res.data) {
+          const saved = toRecord(res.data);
+          setScans((prev) => {
+            const exists = prev.some((s) => s.id === saved.id);
+            return exists
+              ? prev.map((s) => (s.id === saved.id ? saved : s))
+              : [saved, ...prev].slice(0, MAX_SCANS);
+          });
+        }
+      });
   }, []);
 
   const clearScans = useCallback(() => {
     setScans([]);
-    try {
-      window.localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // ignore
-    }
+    api.del("/db/scans");
   }, []);
 
   const value = useMemo(() => ({ scans, addScan, clearScans }), [scans, addScan, clearScans]);

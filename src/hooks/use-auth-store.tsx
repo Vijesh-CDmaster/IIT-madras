@@ -1,6 +1,16 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from "react";
+import React, {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useCallback,
+  useMemo,
+  ReactNode,
+} from "react";
+import { useUser, useClerk } from "@clerk/nextjs";
+import { isClerkConfigured } from "@/lib/auth-mode";
 
 // User Types
 export type UserRole = "government" | "marketplace";
@@ -73,7 +83,34 @@ interface AuthContextType extends AuthState {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-// Demo users for testing
+// ---------------------------------------------------------------------------
+// Clerk session bridge
+//
+// The Clerk hooks (useUser/useClerk) may only be called inside <ClerkProvider />,
+// which the app renders only when Clerk is configured. This bridge mounts the
+// hooks in a separate component so AuthProviderCore can read the session
+// unconditionally (null in demo mode).
+// ---------------------------------------------------------------------------
+interface ClerkSession {
+  isLoaded: boolean;
+  isSignedIn: boolean;
+  user: any;
+  signOut: () => void;
+}
+
+const ClerkSessionContext = createContext<ClerkSession | null>(null);
+
+function ClerkSessionProvider({ children }: { children: ReactNode }) {
+  const { isLoaded, isSignedIn, user } = useUser();
+  const clerk = useClerk();
+  const value = useMemo<ClerkSession>(
+    () => ({ isLoaded: !!isLoaded, isSignedIn: !!isSignedIn, user, signOut: () => clerk.signOut() }),
+    [isLoaded, isSignedIn, user, clerk]
+  );
+  return <ClerkSessionContext.Provider value={value}>{children}</ClerkSessionContext.Provider>;
+}
+
+// Demo users for testing (used only when Clerk is not configured)
 const DEMO_USERS: { [email: string]: { password: string; user: User } } = {
   "admin@ecosort.gov": {
     password: "admin123",
@@ -137,14 +174,33 @@ const DEMO_USERS: { [email: string]: { password: string; user: User } } = {
 const AUTH_STORAGE_KEY = "ecosort-auth";
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  if (isClerkConfigured()) {
+    return (
+      <ClerkSessionProvider>
+        <AuthProviderCore>{children}</AuthProviderCore>
+      </ClerkSessionProvider>
+    );
+  }
+  return <AuthProviderCore>{children}</AuthProviderCore>;
+}
+
+function AuthProviderCore({ children }: { children: ReactNode }) {
+  const clerkConfigured = isClerkConfigured();
+  const clerkSession = useContext(ClerkSessionContext);
+  const clerkLoaded = clerkSession?.isLoaded ?? true;
+  const isSignedIn = clerkSession?.isSignedIn ?? false;
+  const clerkUser = clerkSession?.user ?? null;
+  const clerk = clerkSession;
+
   const [state, setState] = useState<AuthState>({
     user: null,
     isAuthenticated: false,
     isLoading: true,
   });
 
-  // Load auth state from localStorage
+  // Load demo auth state from localStorage (demo mode only)
   useEffect(() => {
+    if (clerkConfigured) return;
     const stored = localStorage.getItem(AUTH_STORAGE_KEY);
     if (stored) {
       try {
@@ -161,16 +217,70 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } else {
       setState((prev) => ({ ...prev, isLoading: false }));
     }
-  }, []);
+  }, [clerkConfigured]);
 
-  // Save auth state to localStorage
+  // Save demo auth state to localStorage
   const saveAuth = useCallback((user: User) => {
     localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify({ user }));
   }, []);
 
+  // ------------------------------------------------------------------
+  // Clerk mode: derive the app user from the Clerk session
+  // ------------------------------------------------------------------
+  const clerkUserRecord = useMemo<User | null>(() => {
+    if (!clerkConfigured || !clerkLoaded || !isSignedIn || !clerkUser) return null;
+    const meta = (clerkUser.publicMetadata ?? {}) as Record<string, unknown>;
+    const role: UserRole =
+      meta.role === "government" ? "government" : "marketplace";
+    const email =
+      clerkUser.primaryEmailAddress?.emailAddress ?? clerkUser.emailAddresses?.[0]?.emailAddress ?? "";
+    const name =
+      clerkUser.fullName ?? clerkUser.username ?? email.split("@")[0] ?? "User";
+
+    if (role === "government") {
+      const gov: GovernmentUser = {
+        id: clerkUser.id,
+        email,
+        name,
+        role: "government",
+        department: String(meta.department ?? "Waste Management"),
+        employeeId: String(meta.employeeId ?? ""),
+        permissions: ["view_all", "manage_bins", "manage_alerts", "view_analytics", "manage_users"],
+        avatar: clerkUser.imageUrl || undefined,
+        createdAt: new Date(clerkUser.createdAt ?? Date.now()),
+      };
+      return gov;
+    }
+
+    const accountType =
+      meta.accountType === "seller" || meta.accountType === "both"
+        ? (meta.accountType as "seller" | "both")
+        : "buyer";
+    const mp: MarketplaceUser = {
+      id: clerkUser.id,
+      email,
+      name,
+      role: "marketplace",
+      accountType,
+      phone: clerkUser.phoneNumbers?.[0]?.phoneNumber ?? undefined,
+      verified: true,
+      ecoScore: 50,
+      avatar: clerkUser.imageUrl || undefined,
+      createdAt: new Date(clerkUser.createdAt ?? Date.now()),
+    };
+    return mp;
+  }, [clerkConfigured, clerkLoaded, isSignedIn, clerkUser]);
+
+  // ------------------------------------------------------------------
+  // Demo-mode auth actions (unchanged behaviour)
+  // ------------------------------------------------------------------
   const login = useCallback(
     async (credentials: LoginCredentials): Promise<{ success: boolean; error?: string }> => {
-      // Simulate API call delay
+      if (clerkConfigured) {
+        window.location.href = "/sign-in";
+        return { success: false, error: "Redirecting to Clerk sign-in..." };
+      }
+
       await new Promise((resolve) => setTimeout(resolve, 1000));
 
       const demoUser = DEMO_USERS[credentials.email.toLowerCase()];
@@ -199,20 +309,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       return { success: true };
     },
-    [saveAuth]
+    [clerkConfigured, saveAuth]
   );
 
   const signupGovernment = useCallback(
     async (data: GovernmentSignupData): Promise<{ success: boolean; error?: string }> => {
-      // Simulate API call delay
+      if (clerkConfigured) {
+        window.location.href = "/sign-up";
+        return { success: false, error: "Redirecting to Clerk sign-up..." };
+      }
+
       await new Promise((resolve) => setTimeout(resolve, 1500));
 
-      // Check if email already exists
       if (DEMO_USERS[data.email.toLowerCase()]) {
         return { success: false, error: "An account with this email already exists." };
       }
 
-      // Validate government email domain
       if (!data.email.toLowerCase().endsWith(".gov")) {
         return { success: false, error: "Government accounts require a .gov email address." };
       }
@@ -228,7 +340,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         createdAt: new Date(),
       };
 
-      // Add to demo users for this session
       DEMO_USERS[data.email.toLowerCase()] = {
         password: data.password,
         user: newUser,
@@ -243,15 +354,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       return { success: true };
     },
-    [saveAuth]
+    [clerkConfigured, saveAuth]
   );
 
   const signupMarketplace = useCallback(
     async (data: MarketplaceSignupData): Promise<{ success: boolean; error?: string }> => {
-      // Simulate API call delay
+      if (clerkConfigured) {
+        window.location.href = "/sign-up";
+        return { success: false, error: "Redirecting to Clerk sign-up..." };
+      }
+
       await new Promise((resolve) => setTimeout(resolve, 1500));
 
-      // Check if email already exists
       if (DEMO_USERS[data.email.toLowerCase()]) {
         return { success: false, error: "An account with this email already exists." };
       }
@@ -265,11 +379,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         phone: data.phone,
         address: data.address,
         verified: false,
-        ecoScore: 50, // Starting eco score
+        ecoScore: 50,
         createdAt: new Date(),
       };
 
-      // Add to demo users for this session
       DEMO_USERS[data.email.toLowerCase()] = {
         password: data.password,
         user: newUser,
@@ -284,20 +397,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       return { success: true };
     },
-    [saveAuth]
+    [clerkConfigured, saveAuth]
   );
 
   const logout = useCallback(() => {
+    if (clerkConfigured && clerk) {
+      clerk.signOut();
+    }
     localStorage.removeItem(AUTH_STORAGE_KEY);
     setState({
       user: null,
       isAuthenticated: false,
       isLoading: false,
     });
-  }, []);
+  }, [clerkConfigured, clerk]);
 
   const updateProfile = useCallback(
     (updates: Partial<User>) => {
+      if (clerkConfigured) {
+        // Best-effort sync to the Clerk profile (name only is supported here).
+        const name = updates.name;
+        if (name && clerkUser) {
+          const [firstName, ...rest] = name.split(" ");
+          clerkUser.update({ firstName, lastName: rest.join(" ") }).catch(() => {});
+        }
+        return;
+      }
       if (!state.user) return;
 
       const updatedUser = { ...state.user, ...updates } as User;
@@ -307,23 +432,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }));
       saveAuth(updatedUser);
     },
-    [state.user, saveAuth]
+    [clerkConfigured, clerkUser, state.user, saveAuth]
   );
 
   const getRedirectPath = useCallback(() => {
-    if (!state.user) return "/auth/login";
-
-    if (state.user.role === "government") {
-      return "/"; // Dashboard for government
-    } else {
-      return "/marketplace"; // Marketplace for marketplace users
+    const u = clerkConfigured ? clerkUserRecord : state.user;
+    if (!u) return "/auth/login";
+    if (u.role === "government") {
+      return "/";
     }
-  }, [state.user]);
+    return "/marketplace";
+  }, [clerkConfigured, clerkUserRecord, state.user]);
+
+  const effectiveUser = clerkConfigured ? clerkUserRecord : state.user;
+  const effectiveAuthenticated = clerkConfigured
+    ? !!clerkUserRecord
+    : state.isAuthenticated;
+  const effectiveLoading = clerkConfigured ? !clerkLoaded : state.isLoading;
 
   return (
     <AuthContext.Provider
       value={{
-        ...state,
+        user: effectiveUser,
+        isAuthenticated: effectiveAuthenticated,
+        isLoading: effectiveLoading,
         login,
         signupGovernment,
         signupMarketplace,

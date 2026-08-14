@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { useAuth, UserRole } from "@/hooks/use-auth-store";
+import { isClerkConfigured } from "@/lib/auth-mode";
 import { Loader2, Recycle } from "lucide-react";
 
 interface AuthGuardProps {
@@ -28,8 +29,8 @@ export function AuthGuard({
     const isPublicRoute = publicRoutes.some((route) => pathname.startsWith(route));
 
     if (!isAuthenticated && requireAuth && !isPublicRoute) {
-      // Redirect to login if not authenticated
-      router.push("/auth/login");
+      // Redirect to login (Clerk sign-in when configured, demo login otherwise)
+      router.push(isClerkConfigured() ? "/sign-in" : "/auth/login");
       return;
     }
 

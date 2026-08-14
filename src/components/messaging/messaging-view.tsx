@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { ConversationList } from "./conversation-list";
 import { ChatWindow } from "./chat-window";
 import { useMessagingStore, type Conversation } from "@/hooks/use-messaging-store";
@@ -12,20 +12,38 @@ interface MessagingViewProps {
 }
 
 export function MessagingView({ onViewProduct, initialConversationId }: MessagingViewProps) {
-  const { getConversation } = useMessagingStore();
-  const [selectedConversation, setSelectedConversation] = useState<Conversation | undefined>(
-    initialConversationId ? getConversation(initialConversationId) : undefined
-  );
+  const { getConversation, loadMessages, markAsRead, conversations } = useMessagingStore();
+  const [selectedId, setSelectedId] = useState<string | undefined>(initialConversationId);
   const [showChat, setShowChat] = useState(!!initialConversationId);
 
+  const selectedConversation: Conversation | undefined = selectedId
+    ? getConversation(selectedId)
+    : undefined;
+
+  // When the store finishes loading conversations, auto-select the one from
+  // the ?conversation= query param and load its messages.
+  useEffect(() => {
+    if (selectedId && selectedConversation && showChat) {
+      loadMessages(selectedId);
+      if (selectedConversation.unreadCount > 0) {
+        markAsRead(selectedId);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId, selectedConversation?.id, selectedConversation?.unreadCount, conversations.length]);
+
   const handleSelectConversation = (conversation: Conversation) => {
-    setSelectedConversation(conversation);
+    setSelectedId(conversation.id);
     setShowChat(true);
+    loadMessages(conversation.id);
+    if (conversation.unreadCount > 0) {
+      markAsRead(conversation.id);
+    }
   };
 
   const handleBack = () => {
     setShowChat(false);
-    setSelectedConversation(undefined);
+    setSelectedId(undefined);
   };
 
   return (

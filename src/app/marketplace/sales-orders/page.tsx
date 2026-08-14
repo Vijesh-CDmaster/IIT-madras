@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth, MarketplaceUser } from "@/hooks/use-auth-store";
+import { api } from "@/lib/api";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -58,80 +59,49 @@ interface Order {
   shippingAddress: string;
 }
 
-// Mock data for demonstration
-const mockOrders: Order[] = [
-  {
-    id: "1",
-    orderNumber: "ECO-2024-001",
-    customerName: "Green Buyer",
-    customerEmail: "buyer@ecomarket.com",
-    product: "Recycled Glass Vase",
-    quantity: 2,
-    total: 59.99,
-    status: "processing",
-    paymentStatus: "paid",
-    createdAt: "2024-12-20",
-    shippingAddress: "123 Eco Street, Green City, GC 12345",
-  },
-  {
-    id: "2",
-    orderNumber: "ECO-2024-002",
-    customerName: "Jane Smith",
-    customerEmail: "jane@example.com",
-    product: "Upcycled Denim Bag",
-    quantity: 1,
-    total: 45.00,
-    status: "shipped",
-    paymentStatus: "paid",
-    createdAt: "2024-12-19",
-    shippingAddress: "456 Sustainable Ave, Eco Town, ET 67890",
-  },
-  {
-    id: "3",
-    orderNumber: "ECO-2024-003",
-    customerName: "Mike Johnson",
-    customerEmail: "mike@example.com",
-    product: "Bamboo Cutlery Set",
-    quantity: 5,
-    total: 75.00,
-    status: "pending",
-    paymentStatus: "pending",
-    createdAt: "2024-12-20",
-    shippingAddress: "789 Nature Blvd, Forest Hills, FH 11111",
-  },
-  {
-    id: "4",
-    orderNumber: "ECO-2024-004",
-    customerName: "Sarah Williams",
-    customerEmail: "sarah@example.com",
-    product: "Recycled Paper Notebook Set",
-    quantity: 3,
-    total: 29.99,
-    status: "delivered",
-    paymentStatus: "paid",
-    createdAt: "2024-12-15",
-    shippingAddress: "321 Green Lane, Eco Village, EV 22222",
-  },
-  {
-    id: "5",
-    orderNumber: "ECO-2024-005",
-    customerName: "Tom Brown",
-    customerEmail: "tom@example.com",
-    product: "Upcycled Metal Planter",
-    quantity: 1,
-    total: 35.00,
-    status: "cancelled",
-    paymentStatus: "refunded",
-    createdAt: "2024-12-18",
-    shippingAddress: "654 Recycle Road, Clean City, CC 33333",
-  },
-];
+interface BackendOrder {
+  id: string;
+  orderNumber: string;
+  buyerName: string;
+  customerEmail?: string;
+  items: { id: string; name: string; quantity: number; price: number; seller: string }[];
+  total: number;
+  status: string;
+  paymentStatus: string;
+  trackingNumber?: string;
+  shippingAddress: string;
+  createdAt: string;
+}
 
 export default function SalesOrdersPage() {
   const router = useRouter();
   const { user, isAuthenticated } = useAuth();
   const [shouldRedirect, setShouldRedirect] = useState(false);
-  const [orders] = useState<Order[]>(mockOrders);
+  const [orders, setOrders] = useState<Order[]>([]);
+
+  // Load orders for the current seller from the backend.
+  useEffect(() => {
+    if (!user || user.role !== "marketplace") return;
+    api.get<{ orders: BackendOrder[] }>("/db/orders").then((res) => {
+      if (!res.ok || !res.data) return;
+      const mine = res.data.orders
+        .filter((o) => o.items.some((i) => i.seller === user.name))
+        .map((o) => ({
+          id: o.id,
+          orderNumber: o.orderNumber,
+          customerName: o.buyerName,
+          customerEmail: o.customerEmail || "",
+          product: o.items[0]?.name ?? "",
+          quantity: o.items.reduce((sum, i) => sum + i.quantity, 0),
+          total: o.total,
+          status: o.status as Order["status"],
+          paymentStatus: o.paymentStatus as Order["paymentStatus"],
+          createdAt: o.createdAt.slice(0, 10),
+          shippingAddress: o.shippingAddress,
+        }));
+      setOrders(mine);
+    });
+  }, [user]);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);

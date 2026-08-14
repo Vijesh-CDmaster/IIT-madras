@@ -54,20 +54,28 @@ export default function MarketplacePage() {
     }
   };
 
-  const handleContactSeller = (product: Product) => {
+  const handleContactSeller = async (product: Product) => {
     const sellerId = `seller-${product.id}`;
-    const conversationId = getOrCreateConversation(
-      sellerId,
-      product.sellerName,
-      product.id,
-      product.title,
-      product.images[0]
-    );
-    router.push(`/messages?conversation=${conversationId}`);
-    toast({
-      title: "Chat Started",
-      description: `Opening conversation with ${product.sellerName}`,
-    });
+    try {
+      const conversationId = await getOrCreateConversation(
+        sellerId,
+        product.sellerName,
+        product.id,
+        product.title,
+        product.images[0]
+      );
+      router.push(`/messages?conversation=${conversationId}`);
+      toast({
+        title: "Chat Started",
+        description: `Opening conversation with ${product.sellerName}`,
+      });
+    } catch (err) {
+      toast({
+        title: "Could not start chat",
+        description: (err as Error).message || "Please try again.",
+        variant: "destructive",
+      });
+    }
   };
 
   const handleSelectCategory = (category: ProductCategory | "all") => {

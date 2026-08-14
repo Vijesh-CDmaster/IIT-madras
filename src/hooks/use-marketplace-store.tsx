@@ -1,6 +1,7 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect, ReactNode } from "react";
+import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from "react";
+import { api } from "@/lib/api";
 
 export type ProductCategory = 
   | "recycled-plastic" 
@@ -135,6 +136,11 @@ interface MarketplaceContextType extends MarketplaceState {
   
   // Recently Viewed
   recentlyViewedProducts: Product[];
+
+  // Backend status
+  isLoading: boolean;
+  backendError?: string;
+  refreshProducts: () => Promise<void>;
 }
 
 const defaultFilters: MarketplaceFilters = {
@@ -150,310 +156,160 @@ const MarketplaceContext = createContext<MarketplaceContextType | undefined>(und
 
 const STORAGE_KEY = "ecosort-marketplace";
 
-// Sample products
-const sampleProducts: Product[] = [
-  {
-    id: "prod-1",
-    title: "Recycled Plastic Planter Set",
-    description: "Beautiful set of 3 planters made from 100% recycled ocean plastic. Each planter is unique and helps reduce ocean pollution. Perfect for indoor plants and succulents.",
-    price: 899,
-    originalPrice: 1299,
-    category: "recycled-plastic",
-    condition: "new",
-    status: "available",
-    images: [
-      "https://images.unsplash.com/photo-1485955900006-10f4d324d411?w=500&h=500&fit=crop",
-      "https://images.unsplash.com/photo-1459411552884-841db9b3cc2a?w=500&h=500&fit=crop",
-    ],
-    sellerName: "Green Crafts Chennai",
-    sellerContact: "greencrafts@email.com",
-    sellerLocation: "Chennai, TN",
-    createdAt: new Date(Date.now() - 1000 * 60 * 60 * 24 * 2).toISOString(),
-    views: 156,
-    tags: ["eco-friendly", "handmade", "ocean-plastic", "planters"],
-    isFeatured: true,
-    quantity: 15,
-    deliveryOption: "both",
-    shippingCost: 99,
-    ecoImpactScore: 92,
-    reviews: [
-      {
-        id: "rev-1",
-        productId: "prod-1",
-        userId: "user-2",
-        userName: "Priya M",
-        rating: 5,
-        comment: "Absolutely love these planters! Great quality and knowing they're made from ocean plastic makes it even better.",
-        createdAt: new Date(Date.now() - 1000 * 60 * 60 * 24).toISOString(),
-        helpful: 12,
-      },
-    ],
-    averageRating: 5,
-    negotiable: false,
-  },
-  {
-    id: "prod-2",
-    title: "Refurbished Laptop Stand - Bamboo",
-    description: "Ergonomic laptop stand made from sustainable bamboo and recycled aluminum. Adjustable to 6 heights. Helps reduce neck strain while working.",
-    price: 1499,
-    originalPrice: 2499,
-    category: "refurbished-electronics",
-    condition: "like-new",
-    status: "available",
-    images: [
-      "https://images.unsplash.com/photo-1527864550417-7fd91fc51a46?w=500&h=500&fit=crop",
-    ],
-    sellerName: "Eco Electronics Hub",
-    sellerContact: "+91 98765 43210",
-    sellerLocation: "Bangalore, KA",
-    createdAt: new Date(Date.now() - 1000 * 60 * 60 * 24 * 5).toISOString(),
-    views: 89,
-    tags: ["laptop-stand", "bamboo", "ergonomic", "sustainable"],
-    isFeatured: true,
-    quantity: 8,
-    deliveryOption: "shipping",
-    shippingCost: 0,
-    ecoImpactScore: 78,
-    reviews: [
-      {
-        id: "rev-2",
-        productId: "prod-2",
-        userId: "user-3",
-        userName: "Rahul K",
-        rating: 4,
-        comment: "Good quality stand. Shipping was fast and it was well packaged.",
-        createdAt: new Date(Date.now() - 1000 * 60 * 60 * 48).toISOString(),
-        helpful: 5,
-      },
-    ],
-    averageRating: 4,
-    negotiable: true,
-  },
-  {
-    id: "prod-3",
-    title: "Upcycled Denim Tote Bag",
-    description: "Handcrafted tote bag made from upcycled denim jeans. Spacious main compartment with inner pockets. Each bag is one-of-a-kind!",
-    price: 599,
-    category: "eco-fashion",
-    condition: "new",
-    status: "available",
-    images: [
-      "https://images.unsplash.com/photo-1544816155-12df9643f363?w=500&h=500&fit=crop",
-    ],
-    sellerName: "Stitch & Save",
-    sellerContact: "stitchsave@email.com",
-    sellerLocation: "Mumbai, MH",
-    createdAt: new Date(Date.now() - 1000 * 60 * 60 * 24 * 3).toISOString(),
-    views: 234,
-    tags: ["tote-bag", "upcycled", "denim", "handmade"],
-    isFeatured: false,
-    quantity: 25,
-    deliveryOption: "both",
-    shippingCost: 49,
-    ecoImpactScore: 88,
-    reviews: [],
-    averageRating: 0,
-    negotiable: true,
-  },
-  {
-    id: "prod-4",
-    title: "Organic Vermicompost - 5kg",
-    description: "Premium quality vermicompost made from organic kitchen waste. Rich in nutrients, perfect for home gardens and potted plants.",
-    price: 299,
-    category: "organic-compost",
-    condition: "new",
-    status: "available",
-    images: [
-      "https://images.unsplash.com/photo-1416879595882-3373a0480b5b?w=500&h=500&fit=crop",
-    ],
-    sellerName: "Urban Composters",
-    sellerContact: "urbancompost@email.com",
-    sellerLocation: "Delhi, DL",
-    createdAt: new Date(Date.now() - 1000 * 60 * 60 * 24 * 1).toISOString(),
-    views: 67,
-    tags: ["compost", "organic", "gardening", "vermicompost"],
-    isFeatured: false,
-    quantity: 50,
-    deliveryOption: "pickup",
-    ecoImpactScore: 95,
-    reviews: [
-      {
-        id: "rev-3",
-        productId: "prod-4",
-        userId: "user-4",
-        userName: "Anita S",
-        rating: 5,
-        comment: "My plants are thriving with this compost! Will definitely buy again.",
-        createdAt: new Date(Date.now() - 1000 * 60 * 60 * 12).toISOString(),
-        helpful: 8,
-      },
-    ],
-    averageRating: 5,
-    negotiable: false,
-  },
-  {
-    id: "prod-5",
-    title: "Pre-owned Kindle Paperwhite",
-    description: "Well-maintained Kindle Paperwhite (2021 model). Includes original charger and a leather case. Battery life is excellent.",
-    price: 6999,
-    originalPrice: 13999,
-    category: "pre-owned",
-    condition: "good",
-    status: "available",
-    images: [
-      "https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=500&h=500&fit=crop",
-    ],
-    sellerName: "Tech Resale",
-    sellerContact: "+91 87654 32109",
-    sellerLocation: "Hyderabad, TS",
-    createdAt: new Date(Date.now() - 1000 * 60 * 60 * 24 * 7).toISOString(),
-    views: 312,
-    tags: ["kindle", "e-reader", "pre-owned", "electronics"],
-    isFeatured: true,
-    quantity: 1,
-    deliveryOption: "shipping",
-    shippingCost: 0,
-    ecoImpactScore: 72,
-    reviews: [],
-    averageRating: 0,
-    negotiable: true,
-  },
-];
+// Client-side state that is genuinely per-user ephemeral UX state (kept in
+// localStorage). Products/reviews/orders now live in the SQLite backend.
+function loadClientState(): Pick<MarketplaceState, "filters" | "wishlist" | "cart" | "recentlyViewed"> {
+  const empty = {
+    filters: defaultFilters,
+    wishlist: [] as string[],
+    cart: [] as CartItem[],
+    recentlyViewed: [] as string[],
+  };
+  if (typeof window === "undefined") return empty;
+  try {
+    const stored = window.localStorage.getItem(STORAGE_KEY);
+    if (!stored) return empty;
+    const parsed = JSON.parse(stored);
+    return {
+      filters: { ...defaultFilters, ...(parsed.filters ?? {}) },
+      wishlist: Array.isArray(parsed.wishlist) ? parsed.wishlist : [],
+      cart: Array.isArray(parsed.cart) ? parsed.cart : [],
+      recentlyViewed: Array.isArray(parsed.recentlyViewed) ? parsed.recentlyViewed : [],
+    };
+  } catch {
+    return empty;
+  }
+}
 
 export function MarketplaceProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<MarketplaceState>({
-    products: [],
-    filters: defaultFilters,
-    wishlist: [],
-    cart: [],
-    recentlyViewed: [],
-  });
+  const [products, setProducts] = useState<Product[]>([]);
+  const [filters, setFiltersState] = useState<MarketplaceFilters>(defaultFilters);
+  const [wishlist, setWishlist] = useState<string[]>([]);
+  const [cart, setCart] = useState<CartItem[]>([]);
+  const [recentlyViewed, setRecentlyViewed] = useState<string[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [backendError, setBackendError] = useState<string | undefined>(undefined);
 
-  // Load from localStorage
+  // Load client-side UX state from localStorage
   useEffect(() => {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    if (stored) {
-      try {
-        const parsed = JSON.parse(stored);
-        setState({
-          ...parsed,
-          filters: { ...defaultFilters, ...parsed.filters },
-        });
-      } catch (e) {
-        setState((prev) => ({ ...prev, products: sampleProducts }));
-      }
-    } else {
-      setState((prev) => ({ ...prev, products: sampleProducts }));
-    }
+    const client = loadClientState();
+    setFiltersState(client.filters);
+    setWishlist(client.wishlist);
+    setCart(client.cart);
+    setRecentlyViewed(client.recentlyViewed);
   }, []);
 
-  // Save to localStorage
+  // Persist client-side UX state
   useEffect(() => {
-    if (state.products.length > 0) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    if (typeof window === "undefined") return;
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({ filters, wishlist, cart, recentlyViewed })
+      );
+    } catch {
+      // ignore
     }
-  }, [state]);
+  }, [filters, wishlist, cart, recentlyViewed]);
 
-  // Product operations
-  const addProduct = (product: Omit<Product, "id" | "createdAt" | "views" | "reviews" | "averageRating">) => {
+  const refreshProducts = useCallback(async () => {
+    const res = await api.get<{ products: Product[] }>("/db/products");
+    if (res.ok && res.data) {
+      setProducts(res.data.products);
+      setBackendError(undefined);
+    } else {
+      setBackendError(res.error);
+    }
+    setIsLoading(false);
+  }, []);
+
+  // Load products from the backend
+  useEffect(() => {
+    refreshProducts();
+  }, [refreshProducts]);
+
+  const applyProduct = useCallback((product: Product) => {
+    setProducts((prev) => {
+      const exists = prev.some((p) => p.id === product.id);
+      return exists ? prev.map((p) => (p.id === product.id ? product : p)) : [product, ...prev];
+    });
+  }, []);
+
+  // Product operations (optimistic + backend sync)
+  const addProduct: MarketplaceContextType["addProduct"] = useCallback((product) => {
+    const id = `prod-${Date.now()}`;
     const newProduct: Product = {
       ...product,
-      id: `prod-${Date.now()}`,
+      id,
       createdAt: new Date().toISOString(),
       views: 0,
       reviews: [],
       averageRating: 0,
     };
-    setState((prev) => ({
-      ...prev,
-      products: [newProduct, ...prev.products],
-    }));
-  };
+    setProducts((prev) => [newProduct, ...prev]);
+    api.post<Product>("/db/products", newProduct).then((res) => {
+      if (res.ok && res.data) applyProduct(res.data);
+    });
+  }, [applyProduct]);
 
-  const updateProduct = (id: string, updates: Partial<Product>) => {
-    setState((prev) => ({
-      ...prev,
-      products: prev.products.map((p) =>
-        p.id === id ? { ...p, ...updates } : p
-      ),
-    }));
-  };
+  const updateProduct: MarketplaceContextType["updateProduct"] = useCallback((id, updates) => {
+    setProducts((prev) => prev.map((p) => (p.id === id ? { ...p, ...updates } : p)));
+    api.put<Product>(`/db/products/${id}`, updates).then((res) => {
+      if (res.ok && res.data) applyProduct(res.data);
+    });
+  }, [applyProduct]);
 
-  const deleteProduct = (id: string) => {
-    setState((prev) => ({
-      ...prev,
-      products: prev.products.filter((p) => p.id !== id),
-    }));
-  };
+  const deleteProduct: MarketplaceContextType["deleteProduct"] = useCallback((id) => {
+    setProducts((prev) => prev.filter((p) => p.id !== id));
+    api.del(`/db/products/${id}`);
+  }, []);
 
-  const getProduct = (id: string) => {
-    return state.products.find((p) => p.id === id);
-  };
+  const getProduct: MarketplaceContextType["getProduct"] = useCallback(
+    (id) => products.find((p) => p.id === id),
+    [products]
+  );
 
-  const incrementViews = (id: string) => {
-    setState((prev) => ({
-      ...prev,
-      products: prev.products.map((p) =>
-        p.id === id ? { ...p, views: p.views + 1 } : p
-      ),
-      recentlyViewed: [id, ...prev.recentlyViewed.filter((vid) => vid !== id)].slice(0, 10),
-    }));
-  };
+  const incrementViews: MarketplaceContextType["incrementViews"] = useCallback((id) => {
+    setProducts((prev) =>
+      prev.map((p) => (p.id === id ? { ...p, views: p.views + 1 } : p))
+    );
+    setRecentlyViewed((prev) => [id, ...prev.filter((vid) => vid !== id)].slice(0, 10));
+    api.post<Product>(`/db/products/${id}/view`).then((res) => {
+      if (res.ok && res.data) applyProduct(res.data);
+    });
+  }, [applyProduct]);
 
   // Filter operations
-  const setFilters = (newFilters: Partial<MarketplaceFilters>) => {
-    setState((prev) => ({
-      ...prev,
-      filters: { ...prev.filters, ...newFilters },
-    }));
-  };
+  const setFilters: MarketplaceContextType["setFilters"] = useCallback((newFilters) => {
+    setFiltersState((prev) => ({ ...prev, ...newFilters }));
+  }, []);
 
-  const resetFilters = () => {
-    setState((prev) => ({
-      ...prev,
-      filters: defaultFilters,
-    }));
-  };
+  const resetFilters: MarketplaceContextType["resetFilters"] = useCallback(() => {
+    setFiltersState(defaultFilters);
+  }, []);
 
   // Compute filtered products
   const filteredProducts = React.useMemo(() => {
-    let result = [...state.products];
+    let result = [...products];
 
-    // Category filter
-    if (state.filters.category !== "all") {
-      result = result.filter((p) => p.category === state.filters.category);
+    if (filters.category !== "all") {
+      result = result.filter((p) => p.category === filters.category);
     }
-
-    // Condition filter
-    if (state.filters.condition !== "all") {
-      result = result.filter((p) => p.condition === state.filters.condition);
+    if (filters.condition !== "all") {
+      result = result.filter((p) => p.condition === filters.condition);
     }
-
-    // Delivery option filter
-    if (state.filters.deliveryOption) {
-      result = result.filter((p) => 
-        p.deliveryOption === state.filters.deliveryOption || p.deliveryOption === "both"
-      );
+    if (filters.deliveryOption) {
+      result = result.filter((p) => p.deliveryOption === filters.deliveryOption || p.deliveryOption === "both");
     }
-
-    // Rating filter
-    if (state.filters.minRating && state.filters.minRating > 0) {
-      result = result.filter((p) => p.averageRating >= (state.filters.minRating || 0));
+    if (filters.minRating && filters.minRating > 0) {
+      result = result.filter((p) => p.averageRating >= (filters.minRating || 0));
     }
-
-    // Negotiable filter
-    if (state.filters.negotiableOnly) {
+    if (filters.negotiableOnly) {
       result = result.filter((p) => p.negotiable);
     }
-
-    // Price range filter
-    result = result.filter(
-      (p) => p.price >= state.filters.minPrice && p.price <= state.filters.maxPrice
-    );
-
-    // Search query filter
-    if (state.filters.searchQuery) {
-      const query = state.filters.searchQuery.toLowerCase();
+    result = result.filter((p) => p.price >= filters.minPrice && p.price <= filters.maxPrice);
+    if (filters.searchQuery) {
+      const query = filters.searchQuery.toLowerCase();
       result = result.filter(
         (p) =>
           p.title.toLowerCase().includes(query) ||
@@ -462,8 +318,7 @@ export function MarketplaceProvider({ children }: { children: ReactNode }) {
       );
     }
 
-    // Sort
-    switch (state.filters.sortBy) {
+    switch (filters.sortBy) {
       case "newest":
         result.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
         break;
@@ -488,175 +343,147 @@ export function MarketplaceProvider({ children }: { children: ReactNode }) {
     }
 
     return result;
-  }, [state.products, state.filters]);
+  }, [products, filters]);
 
   // Wishlist operations
-  const addToWishlist = (productId: string) => {
-    setState((prev) => ({
-      ...prev,
-      wishlist: prev.wishlist.includes(productId)
-        ? prev.wishlist
-        : [...prev.wishlist, productId],
-    }));
-  };
+  const addToWishlist: MarketplaceContextType["addToWishlist"] = useCallback((productId) => {
+    setWishlist((prev) => (prev.includes(productId) ? prev : [...prev, productId]));
+  }, []);
 
-  const removeFromWishlist = (productId: string) => {
-    setState((prev) => ({
-      ...prev,
-      wishlist: prev.wishlist.filter((id) => id !== productId),
-    }));
-  };
+  const removeFromWishlist: MarketplaceContextType["removeFromWishlist"] = useCallback((productId) => {
+    setWishlist((prev) => prev.filter((id) => id !== productId));
+  }, []);
 
-  const isInWishlist = (productId: string) => {
-    return state.wishlist.includes(productId);
-  };
-
-  const wishlistProducts = state.products.filter((p) =>
-    state.wishlist.includes(p.id)
+  const isInWishlist: MarketplaceContextType["isInWishlist"] = useCallback(
+    (productId) => wishlist.includes(productId),
+    [wishlist]
   );
 
+  const wishlistProducts = products.filter((p) => wishlist.includes(p.id));
+
   // Cart operations
-  const addToCart = (productId: string, quantity = 1) => {
-    setState((prev) => {
-      const existing = prev.cart.find((item) => item.productId === productId);
+  const addToCart: MarketplaceContextType["addToCart"] = useCallback((productId, quantity = 1) => {
+    setCart((prev) => {
+      const existing = prev.find((item) => item.productId === productId);
       if (existing) {
-        return {
-          ...prev,
-          cart: prev.cart.map((item) =>
-            item.productId === productId
-              ? { ...item, quantity: item.quantity + quantity }
-              : item
-          ),
-        };
+        return prev.map((item) =>
+          item.productId === productId
+            ? { ...item, quantity: item.quantity + quantity }
+            : item
+        );
       }
-      return {
-        ...prev,
-        cart: [...prev.cart, { productId, quantity, addedAt: new Date().toISOString() }],
-      };
+      return [...prev, { productId, quantity, addedAt: new Date().toISOString() }];
     });
-  };
+  }, []);
 
-  const removeFromCart = (productId: string) => {
-    setState((prev) => ({
-      ...prev,
-      cart: prev.cart.filter((item) => item.productId !== productId),
-    }));
-  };
+  const removeFromCart: MarketplaceContextType["removeFromCart"] = useCallback((productId) => {
+    setCart((prev) => prev.filter((item) => item.productId !== productId));
+  }, []);
 
-  const updateCartQuantity = (productId: string, quantity: number) => {
+  const updateCartQuantity: MarketplaceContextType["updateCartQuantity"] = useCallback((productId, quantity) => {
     if (quantity <= 0) {
       removeFromCart(productId);
       return;
     }
-    setState((prev) => ({
-      ...prev,
-      cart: prev.cart.map((item) =>
-        item.productId === productId ? { ...item, quantity } : item
-      ),
-    }));
-  };
+    setCart((prev) =>
+      prev.map((item) => (item.productId === productId ? { ...item, quantity } : item))
+    );
+  }, [removeFromCart]);
 
-  const clearCart = () => {
-    setState((prev) => ({ ...prev, cart: [] }));
-  };
+  const clearCart: MarketplaceContextType["clearCart"] = useCallback(() => {
+    setCart([]);
+  }, []);
 
-  const getCartTotal = () => {
-    return state.cart.reduce((total, item) => {
-      const product = state.products.find((p) => p.id === item.productId);
+  const getCartTotal: MarketplaceContextType["getCartTotal"] = useCallback(() => {
+    return cart.reduce((total, item) => {
+      const product = products.find((p) => p.id === item.productId);
       if (product) {
         return total + product.price * item.quantity + (product.shippingCost || 0);
       }
       return total;
     }, 0);
-  };
+  }, [cart, products]);
 
-  const getCartItemCount = () => {
-    return state.cart.reduce((count, item) => count + item.quantity, 0);
-  };
+  const getCartItemCount: MarketplaceContextType["getCartItemCount"] = useCallback(() => {
+    return cart.reduce((count, item) => count + item.quantity, 0);
+  }, [cart]);
 
-  const cartProducts = state.cart
+  const cartProducts = cart
     .map((item) => {
-      const product = state.products.find((p) => p.id === item.productId);
+      const product = products.find((p) => p.id === item.productId);
       return product ? { product, quantity: item.quantity } : null;
     })
     .filter((item): item is { product: Product; quantity: number } => item !== null);
 
   // Review operations
-  const addReview = (
-    productId: string,
-    review: Omit<Review, "id" | "productId" | "createdAt" | "helpful">
-  ) => {
-    const newReview: Review = {
-      ...review,
-      id: `rev-${Date.now()}`,
-      productId,
-      createdAt: new Date().toISOString(),
-      helpful: 0,
-    };
+  const addReview: MarketplaceContextType["addReview"] = useCallback((productId, review) => {
+    api.post<Product>(`/db/products/${productId}/reviews`, {
+      userId: review.userId,
+      userName: review.userName,
+      rating: review.rating,
+      comment: review.comment,
+    }).then((res) => {
+      if (res.ok && res.data) applyProduct(res.data);
+    });
+  }, [applyProduct]);
 
-    setState((prev) => ({
-      ...prev,
-      products: prev.products.map((p) => {
-        if (p.id === productId) {
-          const newReviews = [...p.reviews, newReview];
-          const avgRating =
-            newReviews.reduce((sum, r) => sum + r.rating, 0) / newReviews.length;
-          return { ...p, reviews: newReviews, averageRating: avgRating };
-        }
-        return p;
-      }),
-    }));
-  };
+  const markReviewHelpful: MarketplaceContextType["markReviewHelpful"] = useCallback((_productId, reviewId) => {
+    api.post<Product>(`/db/reviews/${reviewId}/helpful`).then((res) => {
+      if (res.ok && res.data) applyProduct(res.data);
+    });
+  }, [applyProduct]);
 
-  const markReviewHelpful = (productId: string, reviewId: string) => {
-    setState((prev) => ({
-      ...prev,
-      products: prev.products.map((p) => {
-        if (p.id === productId) {
-          return {
-            ...p,
-            reviews: p.reviews.map((r) =>
-              r.id === reviewId ? { ...r, helpful: r.helpful + 1 } : r
-            ),
-          };
-        }
-        return p;
-      }),
-    }));
-  };
-
-  const recentlyViewedProducts = state.recentlyViewed
-    .map((id) => state.products.find((p) => p.id === id))
+  const recentlyViewedProducts = recentlyViewed
+    .map((id) => products.find((p) => p.id === id))
     .filter((p): p is Product => p !== undefined);
 
+  const contextValue = React.useMemo(
+    () => ({
+      products,
+      filters,
+      wishlist,
+      cart,
+      recentlyViewed,
+      addProduct,
+      updateProduct,
+      deleteProduct,
+      getProduct,
+      incrementViews,
+      setFilters,
+      resetFilters,
+      filteredProducts,
+      addToWishlist,
+      removeFromWishlist,
+      isInWishlist,
+      wishlistProducts,
+      addToCart,
+      removeFromCart,
+      updateCartQuantity,
+      clearCart,
+      getCartTotal,
+      getCartItemCount,
+      cartProducts,
+      addReview,
+      markReviewHelpful,
+      recentlyViewedProducts,
+      isLoading,
+      backendError,
+      refreshProducts,
+    }),
+    [
+      products, filters, wishlist, cart, recentlyViewed,
+      addProduct, updateProduct, deleteProduct, getProduct, incrementViews,
+      setFilters, resetFilters, filteredProducts,
+      addToWishlist, removeFromWishlist, isInWishlist, wishlistProducts,
+      addToCart, removeFromCart, updateCartQuantity, clearCart,
+      getCartTotal, getCartItemCount, cartProducts,
+      addReview, markReviewHelpful, recentlyViewedProducts,
+      isLoading, backendError, refreshProducts,
+    ]
+  );
+
   return (
-    <MarketplaceContext.Provider
-      value={{
-        ...state,
-        addProduct,
-        updateProduct,
-        deleteProduct,
-        getProduct,
-        incrementViews,
-        setFilters,
-        resetFilters,
-        filteredProducts,
-        addToWishlist,
-        removeFromWishlist,
-        isInWishlist,
-        wishlistProducts,
-        addToCart,
-        removeFromCart,
-        updateCartQuantity,
-        clearCart,
-        getCartTotal,
-        getCartItemCount,
-        cartProducts,
-        addReview,
-        markReviewHelpful,
-        recentlyViewedProducts,
-      }}
-    >
+    <MarketplaceContext.Provider value={contextValue}>
       {children}
     </MarketplaceContext.Provider>
   );

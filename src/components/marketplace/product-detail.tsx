@@ -113,22 +113,30 @@ export function ProductDetail({ product, open, onOpenChange }: ProductDetailProp
     }
   };
 
-  const handleContactSeller = () => {
+  const handleContactSeller = async () => {
     // Create or get existing conversation and navigate to messages
     const sellerId = `seller-${product.id}`;
-    const conversationId = getOrCreateConversation(
-      sellerId,
-      product.sellerName,
-      product.id,
-      product.title,
-      product.images[0]
-    );
-    onOpenChange(false);
-    router.push(`/messages?conversation=${conversationId}`);
-    toast({
-      title: "Chat Started",
-      description: `Opening conversation with ${product.sellerName}`,
-    });
+    try {
+      const conversationId = await getOrCreateConversation(
+        sellerId,
+        product.sellerName,
+        product.id,
+        product.title,
+        product.images[0]
+      );
+      onOpenChange(false);
+      router.push(`/messages?conversation=${conversationId}`);
+      toast({
+        title: "Chat Started",
+        description: `Opening conversation with ${product.sellerName}`,
+      });
+    } catch (err) {
+      toast({
+        title: "Could not start chat",
+        description: (err as Error).message || "Please try again.",
+        variant: "destructive",
+      });
+    }
   };
 
   const handleWishlistToggle = () => {

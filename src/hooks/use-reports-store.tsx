@@ -1,6 +1,7 @@
 "use client";
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from "react";
+import { useScanStore } from "@/components/scan/scan-store";
 
 export type ReportCategory = "collection" | "contamination" | "recycling" | "bins" | "performance" | "all";
 export type ReportFormat = "pdf" | "csv" | "json";
@@ -94,7 +95,6 @@ const ReportsContext = createContext<ReportsContextType | undefined>(undefined);
 
 const REPORTS_STORAGE_KEY = "ecosort-reports";
 const SCHEDULED_REPORTS_STORAGE_KEY = "ecosort-scheduled-reports";
-const SCANS_STORAGE_KEY = "ecosort.scans.v1";
 
 // Helper to get date range
 function getDateRange(range: "week" | "month" | "quarter" | "year" | "custom", customRange?: { start: Date; end: Date }) {
@@ -163,6 +163,9 @@ export function ReportsProvider({ children }: { children: React.ReactNode }) {
   const [reports, setReports] = useState<GeneratedReport[]>([]);
   const [scheduledReports, setScheduledReports] = useState<ScheduledReport[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
+
+  // Scans now live in the SQLite backend; the scan store holds them in state.
+  const { scans } = useScanStore();
   
   // Load from localStorage on mount
   useEffect(() => {
@@ -214,17 +217,8 @@ export function ReportsProvider({ children }: { children: React.ReactNode }) {
     }
   }, [scheduledReports]);
   
-  // Get scans from localStorage
-  const getScans = useCallback(() => {
-    const storedScans = localStorage.getItem(SCANS_STORAGE_KEY);
-    if (!storedScans) return [];
-    
-    try {
-      return JSON.parse(storedScans);
-    } catch {
-      return [];
-    }
-  }, []);
+  // Scans are loaded from the backend by the scan store.
+  const getScans = useCallback(() => scans, [scans]);
   
   // Calculate real-time stats from scans
   const getRealTimeStats = useCallback((): ReportData["summary"] => {

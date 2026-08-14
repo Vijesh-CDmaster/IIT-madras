@@ -15,6 +15,8 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet";
 import { useMarketplaceStore } from "@/hooks/use-marketplace-store";
+import { useAuth } from "@/hooks/use-auth-store";
+import { api } from "@/lib/api";
 import { Minus, Package, Plus, ShoppingCart, Trash2, Truck } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 
@@ -26,6 +28,7 @@ interface CartSheetProps {
 
 export function CartSheet({ open, onOpenChange, onViewProduct }: CartSheetProps) {
   const { cartProducts, updateCartQuantity, removeFromCart, clearCart, getCartTotal, getCartItemCount } = useMarketplaceStore();
+  const { user } = useAuth();
   const { toast } = useToast();
 
   const formatPrice = (price: number) => {
@@ -36,11 +39,41 @@ export function CartSheet({ open, onOpenChange, onViewProduct }: CartSheetProps)
     }).format(price);
   };
 
-  const handleCheckout = () => {
-    toast({
-      title: "Checkout",
-      description: "Checkout functionality coming soon! Contact sellers directly for now.",
+  const handleCheckout = async () => {
+    if (cartProducts.length === 0) return;
+
+    const items = cartProducts.map(({ product, quantity }) => ({
+      id: product.id,
+      name: product.title,
+      image: product.images[0] ?? "",
+      quantity,
+      price: product.price,
+      seller: product.sellerName,
+    }));
+
+    const res = await api.post("/db/orders", {
+      buyerId: user?.id ?? "mp-2",
+      buyerName: user?.name ?? "Buyer",
+      items,
+      total: getCartTotal(),
+      status: "processing",
+      paymentStatus: "paid",
     });
+
+    if (res.ok) {
+      clearCart();
+      onOpenChange?.(false);
+      toast({
+        title: "Order placed!",
+        description: "Your order has been created. Track it from the Orders page.",
+      });
+    } else {
+      toast({
+        title: "Checkout failed",
+        description: res.error || "Please try again.",
+        variant: "destructive",
+      });
+    }
   };
 
   const itemCount = getCartItemCount();

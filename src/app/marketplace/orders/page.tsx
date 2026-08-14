@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -23,75 +23,27 @@ import {
 } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
+import { useAuth } from "@/hooks/use-auth-store";
+import { api } from "@/lib/api";
 
-// Demo orders data
-const demoOrders = [
-  {
-    id: "ORD-2024-001",
-    date: "2024-01-15",
-    status: "delivered",
-    total: 45.99,
-    items: [
-      {
-        id: "1",
-        name: "Recycled Glass Vase",
-        image: "https://images.unsplash.com/photo-1578500494198-246f612d3b3d?w=200",
-        quantity: 1,
-        price: 29.99,
-        seller: "Green Home Decor",
-      },
-      {
-        id: "2",
-        name: "Bamboo Utensil Set",
-        image: "https://images.unsplash.com/photo-1584346133934-a3afd2a33c4d?w=200",
-        quantity: 2,
-        price: 8.00,
-        seller: "Eco Kitchen",
-      },
-    ],
-  },
-  {
-    id: "ORD-2024-002",
-    date: "2024-01-18",
-    status: "shipped",
-    total: 89.50,
-    trackingNumber: "TRK123456789",
-    items: [
-      {
-        id: "3",
-        name: "Solar Power Bank",
-        image: "https://images.unsplash.com/photo-1593941707882-a5bba14938c7?w=200",
-        quantity: 1,
-        price: 89.50,
-        seller: "TechGreen",
-      },
-    ],
-  },
-  {
-    id: "ORD-2024-003",
-    date: "2024-01-20",
-    status: "processing",
-    total: 34.99,
-    items: [
-      {
-        id: "4",
-        name: "Organic Cotton Tote Bag",
-        image: "https://images.unsplash.com/photo-1597484661973-ee6cd0b6482c?w=200",
-        quantity: 1,
-        price: 24.99,
-        seller: "Eco Fashion Co",
-      },
-      {
-        id: "5",
-        name: "Reusable Produce Bags (Set of 5)",
-        image: "https://images.unsplash.com/photo-1610348725531-843dff563e2c?w=200",
-        quantity: 1,
-        price: 10.00,
-        seller: "Zero Waste Shop",
-      },
-    ],
-  },
-];
+interface OrderItem {
+  id: string;
+  name: string;
+  image: string;
+  quantity: number;
+  price: number;
+  seller: string;
+}
+
+interface Order {
+  id: string;
+  orderNumber: string;
+  date: string;
+  status: string;
+  total: number;
+  trackingNumber?: string;
+  items: OrderItem[];
+}
 
 const statusConfig = {
   processing: {
@@ -112,16 +64,26 @@ const statusConfig = {
 };
 
 export default function OrdersPage() {
+  const { user } = useAuth();
+  const [allOrders, setAllOrders] = useState<Order[]>([]);
   const [selectedTab, setSelectedTab] = useState("all");
 
+  // Load the current user's orders from the backend.
+  useEffect(() => {
+    const buyerId = user?.id ?? "mp-2";
+    api.get<{ orders: Order[] }>(`/db/orders?buyer_id=${encodeURIComponent(buyerId)}`).then((res) => {
+      if (res.ok && res.data) setAllOrders(res.data.orders);
+    });
+  }, [user?.id]);
+
   const filterOrders = (status: string) => {
-    if (status === "all") return demoOrders;
-    return demoOrders.filter((order) => order.status === status);
+    if (status === "all") return allOrders;
+    return allOrders.filter((order) => order.status === status);
   };
 
   const orders = filterOrders(selectedTab);
 
-  if (demoOrders.length === 0) {
+  if (allOrders.length === 0) {
     return (
       <div className="space-y-6">
         <div>
